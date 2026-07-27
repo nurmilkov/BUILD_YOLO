@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.20)
+project(vision_onnx_starter LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT DEFINED ONNXRUNTIME_ROOT)
+    message(FATAL_ERROR
+        "ONNXRUNTIME_ROOT is not set. Example: "
+        "-DONNXRUNTIME_ROOT=D:/Libraries/onnxruntime-win-x64-1.xx.x")
+endif()
+
+find_package(OpenCV REQUIRED)
+
+find_path(
+    ONNXRUNTIME_INCLUDE_DIR
+    NAMES onnxruntime_cxx_api.h
+    PATHS "${ONNXRUNTIME_ROOT}/include"
+    NO_DEFAULT_PATH
+    REQUIRED
+)
+
+find_library(
+    ONNXRUNTIME_LIBRARY
+    NAMES onnxruntime
+    PATHS "${ONNXRUNTIME_ROOT}/lib"
+    NO_DEFAULT_PATH
+    REQUIRED
+)
+
+add_executable(vision_test src/main.cpp)
+
+target_include_directories(
+    vision_test
+    PRIVATE "${ONNXRUNTIME_INCLUDE_DIR}"
+)
+
+target_link_libraries(
+    vision_test
+    PRIVATE
+        ${OpenCV_LIBS}
+        "${ONNXRUNTIME_LIBRARY}"
+)
+
+if(WIN32)
+    add_custom_command(
+        TARGET vision_test
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll"
+            "$<TARGET_FILE_DIR:vision_test>/onnxruntime.dll"
+        VERBATIM
+    )
+endif()

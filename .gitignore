@@ -1,0 +1,26 @@
+﻿# CMake / Visual Studio
+build/
+out/
+.vs/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.vcxproj
+*.vcxproj.filters
+*.sln
+
+# Python model-export environment
+.venv/
+__pycache__/
+*.pyc
+
+# Temporary model-export files
+*.pt
+
+# IDE files
+.vscode/
+.idea/
+
+# Windows
+Thumbs.db
+Desktop.ini
