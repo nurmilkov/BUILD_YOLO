@@ -53,3 +53,18 @@ if(WIN32)
         VERBATIM
     )
 endif()
+
+add_executable(depth_test
+    src/depth_test.cpp
+    src/depth_engine.cpp
+)
+
+target_include_directories(depth_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${ONNXRUNTIME_ROOT}/include
+)
+
+target_link_libraries(depth_test PRIVATE
+    ${OpenCV_LIBS}
+    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)

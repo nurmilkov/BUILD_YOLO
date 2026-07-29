@@ -1,4 +1,7 @@
+<<<<<<< Updated upstream
 [README.md](https://github.com/user-attachments/files/30427241/README.md)
+=======
+>>>>>>> Stashed changes
 # BUILD_YOLO Vision Module
 
 A native C++ computer-vision prototype for object detection and instance segmentation using YOLO11, OpenCV, and ONNX Runtime.

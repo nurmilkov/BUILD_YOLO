@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -681,48 +683,157 @@ namespace
 
 int main(int argc, char* argv[])
 {
-    try {
-        std::filesystem::path image_path =
-            "test_images/test.jpg";
+    using Clock = std::chrono::high_resolution_clock;
 
-        std::filesystem::path model_path =
-            "models/yolo11n-seg.onnx";
+    constexpr int kWarmupRuns = 10;
+    constexpr int kBenchmarkRuns = 100;
 
-        if (argc >= 2) {
-            image_path = argv[1];
-        }
+    std::filesystem::path image_path =
+        "test_images/test.jpg";
 
-        if (argc >= 3) {
-            model_path = argv[2];
-        }
+    std::filesystem::path model_path =
+        "models/yolo11n-seg.onnx";
 
-        if (!std::filesystem::exists(image_path)) {
-            throw std::runtime_error(
-                "Image not found: " +
-                image_path.string()
+    if (argc >= 2) {
+        image_path = argv[1];
+    }
+
+    if (argc >= 3) {
+        model_path = argv[2];
+    }
+
+    if (!std::filesystem::exists(image_path)) {
+        throw std::runtime_error(
+            "Image not found: " +
+            image_path.string()
+        );
+    }
+
+    if (!std::filesystem::exists(model_path)) {
+        throw std::runtime_error(
+            "Model not found: " +
+            model_path.string()
+        );
+    }
+
+    cv::Mat original_image =
+        cv::imread(
+            image_path.string(),
+            cv::IMREAD_COLOR
+        );
+
+    if (original_image.empty()) {
+        throw std::runtime_error(
+            "OpenCV could not read the image."
+        );
+    }
+
+    Ort::Env environment{
+        ORT_LOGGING_LEVEL_WARNING,
+        "yolo_segmentation_benchmark"
+    };
+
+    Ort::SessionOptions session_options;
+
+    session_options.SetGraphOptimizationLevel(
+        GraphOptimizationLevel::ORT_ENABLE_ALL
+    );
+
+#ifdef _WIN32
+    const std::wstring model_path_wide =
+        model_path.wstring();
+
+    Ort::Session session{
+        environment,
+        model_path_wide.c_str(),
+        session_options
+    };
+#else
+    const std::string model_path_string =
+        model_path.string();
+
+    Ort::Session session{
+        environment,
+        model_path_string.c_str(),
+        session_options
+    };
+#endif
+
+    Ort::AllocatorWithDefaultOptions allocator;
+
+    auto input_name_allocated =
+        session.GetInputNameAllocated(
+            0,
+            allocator
+        );
+
+    const std::string input_name =
+        input_name_allocated.get();
+
+    std::vector<std::string> output_name_strings;
+
+    for (std::size_t i = 0;
+        i < session.GetOutputCount();
+        ++i) {
+        auto output_name_allocated =
+            session.GetOutputNameAllocated(
+                i,
+                allocator
             );
-        }
 
-        if (!std::filesystem::exists(model_path)) {
-            throw std::runtime_error(
-                "Model not found: " +
-                model_path.string()
-            );
-        }
+        output_name_strings.emplace_back(
+            output_name_allocated.get()
+        );
+    }
 
-        cv::Mat original_image =
-            cv::imread(
-                image_path.string(),
-                cv::IMREAD_COLOR
-            );
+    std::vector<const char*> output_names;
 
-        if (original_image.empty()) {
-            throw std::runtime_error(
-                "OpenCV could not read the image."
-            );
-        }
+    for (const std::string& name :
+        output_name_strings) {
+        output_names.push_back(
+            name.c_str()
+        );
+    }
 
-        const LetterboxResult letterbox_result =
+    const std::array<const char*, 1> input_names{
+        input_name.c_str()
+    };
+
+    const std::array<std::int64_t, 4> input_shape{
+        1,
+        3,
+        kInputHeight,
+        kInputWidth
+    };
+
+    Ort::MemoryInfo memory_info =
+        Ort::MemoryInfo::CreateCpu(
+            OrtArenaAllocator,
+            OrtMemTypeDefault
+        );
+
+    std::cout
+        << "Model input: "
+        << kInputWidth
+        << "x"
+        << kInputHeight
+        << '\n';
+
+    std::cout
+        << "Warm-up runs: "
+        << kWarmupRuns
+        << '\n';
+
+    std::cout
+        << "Measured runs: "
+        << kBenchmarkRuns
+        << "\n\n";
+
+    // Warm-up runs are intentionally excluded from the benchmark.
+    for (int run = 0;
+        run < kWarmupRuns;
+        ++run) {
+        LetterboxResult letterbox_result =
             letterbox(
                 original_image,
                 kInputWidth,
@@ -734,86 +845,6 @@ int main(int argc, char* argv[])
                 letterbox_result.image
             );
 
-        const std::array<std::int64_t, 4> input_shape{
-            1,
-            3,
-            kInputHeight,
-            kInputWidth
-        };
-
-        Ort::Env environment{
-            ORT_LOGGING_LEVEL_WARNING,
-            "yolo_segmentation"
-        };
-
-        Ort::SessionOptions session_options;
-
-        session_options.SetGraphOptimizationLevel(
-            GraphOptimizationLevel::ORT_ENABLE_ALL
-        );
-
-#ifdef _WIN32
-        const std::wstring model_path_wide =
-            model_path.wstring();
-
-        Ort::Session session{
-            environment,
-            model_path_wide.c_str(),
-            session_options
-        };
-#else
-        const std::string model_path_string =
-            model_path.string();
-
-        Ort::Session session{
-            environment,
-            model_path_string.c_str(),
-            session_options
-        };
-#endif
-
-        Ort::AllocatorWithDefaultOptions allocator;
-
-        auto input_name_allocated =
-            session.GetInputNameAllocated(
-                0,
-                allocator
-            );
-
-        const std::string input_name =
-            input_name_allocated.get();
-
-        std::vector<std::string> output_name_strings;
-
-        for (std::size_t i = 0;
-            i < session.GetOutputCount();
-            ++i) {
-            auto output_name_allocated =
-                session.GetOutputNameAllocated(
-                    i,
-                    allocator
-                );
-
-            output_name_strings.emplace_back(
-                output_name_allocated.get()
-            );
-        }
-
-        std::vector<const char*> output_names;
-
-        for (const std::string& name :
-            output_name_strings) {
-            output_names.push_back(
-                name.c_str()
-            );
-        }
-
-        Ort::MemoryInfo memory_info =
-            Ort::MemoryInfo::CreateCpu(
-                OrtArenaAllocator,
-                OrtMemTypeDefault
-            );
-
         Ort::Value input_tensor =
             Ort::Value::CreateTensor<float>(
                 memory_info,
@@ -822,13 +853,6 @@ int main(int argc, char* argv[])
                 input_shape.data(),
                 input_shape.size()
             );
-
-        const std::array<const char*, 1> input_names{
-            input_name.c_str()
-        };
-
-        std::cout
-            << "Running YOLO segmentation inference...\n";
 
         std::vector<Ort::Value> outputs =
             session.Run(
@@ -840,11 +864,86 @@ int main(int argc, char* argv[])
                 output_names.size()
             );
 
-        if (outputs.size() < 2) {
-            throw std::runtime_error(
-                "Expected two model outputs."
+        std::vector<Detection> detections =
+            decodeDetections(
+                outputs[0],
+                letterbox_result,
+                original_image.size()
             );
-        }
+
+        buildMasks(
+            detections,
+            outputs[1],
+            letterbox_result,
+            original_image.size()
+        );
+    }
+
+    std::vector<double> preprocessing_times_ms;
+    std::vector<double> inference_times_ms;
+    std::vector<double> postprocessing_times_ms;
+    std::vector<double> total_times_ms;
+
+    preprocessing_times_ms.reserve(kBenchmarkRuns);
+    inference_times_ms.reserve(kBenchmarkRuns);
+    postprocessing_times_ms.reserve(kBenchmarkRuns);
+    total_times_ms.reserve(kBenchmarkRuns);
+
+    std::vector<Detection> final_detections;
+
+    std::cout << "Running benchmark...\n";
+
+    for (int run = 0;
+        run < kBenchmarkRuns;
+        ++run) {
+        const auto total_start =
+            Clock::now();
+
+        const auto preprocessing_start =
+            Clock::now();
+
+        LetterboxResult letterbox_result =
+            letterbox(
+                original_image,
+                kInputWidth,
+                kInputHeight
+            );
+
+        std::vector<float> input_data =
+            imageToCHWTensor(
+                letterbox_result.image
+            );
+
+        Ort::Value input_tensor =
+            Ort::Value::CreateTensor<float>(
+                memory_info,
+                input_data.data(),
+                input_data.size(),
+                input_shape.data(),
+                input_shape.size()
+            );
+
+        const auto preprocessing_end =
+            Clock::now();
+
+        const auto inference_start =
+            Clock::now();
+
+        std::vector<Ort::Value> outputs =
+            session.Run(
+                Ort::RunOptions{ nullptr },
+                input_names.data(),
+                &input_tensor,
+                input_names.size(),
+                output_names.data(),
+                output_names.size()
+            );
+
+        const auto inference_end =
+            Clock::now();
+
+        const auto postprocessing_start =
+            Clock::now();
 
         std::vector<Detection> detections =
             decodeDetections(
@@ -860,83 +959,189 @@ int main(int argc, char* argv[])
             original_image.size()
         );
 
-        std::cout
-            << "Segmented objects after NMS: "
-            << detections.size()
-            << "\n\n";
+        const auto postprocessing_end =
+            Clock::now();
 
-        for (std::size_t i = 0;
-            i < detections.size();
-            ++i) {
-            const Detection& detection =
-                detections[i];
+        const auto total_end =
+            Clock::now();
 
-            const int mask_pixels =
-                cv::countNonZero(
-                    detection.mask
-                );
+        const double preprocessing_ms =
+            std::chrono::duration<double, std::milli>(
+                preprocessing_end -
+                preprocessing_start
+            ).count();
 
-            std::cout
-                << i
-                << ": "
-                << kClassNames[detection.class_id]
-                << " confidence="
-                << std::fixed
-                << std::setprecision(3)
-                << detection.confidence
-                << " mask_pixels="
-                << mask_pixels
-                << '\n';
-        }
+        const double inference_ms =
+            std::chrono::duration<double, std::milli>(
+                inference_end -
+                inference_start
+            ).count();
 
-        cv::Mat segmented =
-            original_image.clone();
+        const double postprocessing_ms =
+            std::chrono::duration<double, std::milli>(
+                postprocessing_end -
+                postprocessing_start
+            ).count();
 
-        drawSegmentation(
-            segmented,
-            detections
+        const double total_ms =
+            std::chrono::duration<double, std::milli>(
+                total_end -
+                total_start
+            ).count();
+
+        preprocessing_times_ms.push_back(
+            preprocessing_ms
         );
 
-        std::filesystem::create_directories(
-            "results"
+        inference_times_ms.push_back(
+            inference_ms
         );
 
-        const std::filesystem::path output_path =
-            "results/segmentation.jpg";
+        postprocessing_times_ms.push_back(
+            postprocessing_ms
+        );
 
-        if (!cv::imwrite(
-            output_path.string(),
-            segmented)) {
-            throw std::runtime_error(
-                "Failed to save segmentation image."
-            );
+        total_times_ms.push_back(
+            total_ms
+        );
+
+        if (run == kBenchmarkRuns - 1) {
+            final_detections =
+                std::move(detections);
         }
-
-        std::cout
-            << "\nSaved segmentation image to: "
-            << output_path.string()
-            << '\n';
-
-        return 0;
-    }
-    catch (const Ort::Exception& error) {
-        std::cerr
-            << "ONNX Runtime error: "
-            << error.what()
-            << '\n';
-    }
-    catch (const cv::Exception& error) {
-        std::cerr
-            << "OpenCV error: "
-            << error.what()
-            << '\n';
-    }
-    catch (const std::exception& error) {
-        std::cerr
-            << "Error: "
-            << error.what()
-            << '\n';
     }
 
-    return 1;
+    const auto print_statistics =
+        [](const std::string& name,
+            const std::vector<double>& values) {
+                const double total =
+                    std::accumulate(
+                        values.begin(),
+                        values.end(),
+                        0.0
+                    );
+
+                const double average =
+                    total /
+                    static_cast<double>(values.size());
+
+                const auto [minimum_it, maximum_it] =
+                    std::minmax_element(
+                        values.begin(),
+                        values.end()
+                    );
+
+                std::cout
+                    << std::left
+                    << std::setw(20)
+                    << name
+                    << " average="
+                    << std::right
+                    << std::fixed
+                    << std::setprecision(3)
+                    << std::setw(9)
+                    << average
+                    << " ms"
+                    << "  min="
+                    << std::setw(9)
+                    << *minimum_it
+                    << " ms"
+                    << "  max="
+                    << std::setw(9)
+                    << *maximum_it
+                    << " ms\n";
+
+                return average;
+        };
+
+    std::cout << "\nBenchmark results\n";
+    std::cout << "-----------------\n";
+
+    const double average_preprocessing_ms =
+        print_statistics(
+            "Preprocessing:",
+            preprocessing_times_ms
+        );
+
+    const double average_inference_ms =
+        print_statistics(
+            "Inference:",
+            inference_times_ms
+        );
+
+    const double average_postprocessing_ms =
+        print_statistics(
+            "Postprocessing:",
+            postprocessing_times_ms
+        );
+
+    const double average_total_ms =
+        print_statistics(
+            "Total frame:",
+            total_times_ms
+        );
+
+    const double inference_fps =
+        1000.0 /
+        average_inference_ms;
+
+    const double complete_pipeline_fps =
+        1000.0 /
+        average_total_ms;
+
+    std::cout
+        << "\nEstimated inference-only FPS: "
+        << std::fixed
+        << std::setprecision(2)
+        << inference_fps
+        << '\n';
+
+    std::cout
+        << "Estimated complete-pipeline FPS: "
+        << std::fixed
+        << std::setprecision(2)
+        << complete_pipeline_fps
+        << '\n';
+
+    std::cout
+        << "Final detected objects: "
+        << final_detections.size()
+        << '\n';
+
+    std::cout
+        << "\nTiming check: "
+        << average_preprocessing_ms +
+        average_inference_ms +
+        average_postprocessing_ms
+        << " ms measured stage sum\n";
+
+    cv::Mat segmented =
+        original_image.clone();
+
+    drawSegmentation(
+        segmented,
+        final_detections
+    );
+
+    std::filesystem::create_directories(
+        "results"
+    );
+
+    const std::filesystem::path output_path =
+        "results/segmentation_benchmark.jpg";
+
+    if (!cv::imwrite(
+        output_path.string(),
+        segmented)) {
+        throw std::runtime_error(
+            "Failed to save segmentation image."
+        );
+    }
+
+    std::cout
+        << "\nSaved final segmentation image to: "
+        << output_path.string()
+        << '\n';
+
+    return 0;
 }

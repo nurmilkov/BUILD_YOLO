@@ -24,3 +24,23 @@ __pycache__/
 # Windows
 Thumbs.db
 Desktop.ini
+
+# Generated outputs
+results/depth_cpp.png
+results/depth_test/
+results/segmentation_benchmark.jpg
+
+# Experimental YOLO model
+models/yolo11n-seg-1280x736.onnx
+
+# Hugging Face download metadata and unused depth variants
+models/depth_anything_v2_small/.cache/
+models/depth_anything_v2_small/.gitattributes
+models/depth_anything_v2_small/quantize_config.json
+models/depth_anything_v2_small/onnx/model.onnx
+models/depth_anything_v2_small/onnx/model_bnb4.onnx
+models/depth_anything_v2_small/onnx/model_fp16.onnx
+models/depth_anything_v2_small/onnx/model_q4.onnx
+models/depth_anything_v2_small/onnx/model_q4f16.onnx
+models/depth_anything_v2_small/onnx/model_quantized.onnx
+models/depth_anything_v2_small/onnx/model_uint8.onnx
