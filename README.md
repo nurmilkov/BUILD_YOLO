@@ -1,4 +1,7 @@
+<<<<<<< HEAD
 [README.md](https://github.com/user-attachments/files/30499177/README.md)
+=======
+>>>>>>> a09fb80 (Add realtime threaded vision pipeline and camera demo)
 # BUILD_YOLO
 
 C++ vision pipeline that combines:

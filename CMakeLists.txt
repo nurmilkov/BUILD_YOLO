@@ -85,3 +85,31 @@ target_link_libraries(vision_demo PRIVATE
     ${OpenCV_LIBS}
     "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
 )
+
+add_executable(vision_camera
+    src/vision_camera.cpp
+    src/realtime_vision_pipeline.cpp
+    src/depth_engine.cpp
+)
+
+target_include_directories(vision_camera PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
+    ${ONNXRUNTIME_ROOT}/include
+)
+
+target_link_libraries(vision_camera PRIVATE
+    ${OpenCV_LIBS}
+    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)
+
+target_include_directories(vision_camera PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
+    ${ONNXRUNTIME_ROOT}/include
+)
+
+target_link_libraries(vision_camera PRIVATE
+    ${OpenCV_LIBS}
+    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)

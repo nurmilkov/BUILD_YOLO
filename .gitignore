@@ -44,3 +44,5 @@ models/depth_anything_v2_small/onnx/model_q4.onnx
 models/depth_anything_v2_small/onnx/model_q4f16.onnx
 models/depth_anything_v2_small/onnx/model_quantized.onnx
 models/depth_anything_v2_small/onnx/model_uint8.onnx
+
+results/vision_pipeline_output.jpg

@@ -13,7 +13,7 @@ int main()
         R"(F:\Coding\Projects\BUILD_YOLO\vision_onnx_starter\models\yolo26n-seg-640.onnx)";
 
     config.depthModelPath =
-        R"(F:\Coding\Projects\BUILD_YOLO\vision_onnx_starter\models\depth_anything_v2_small\onnx\model_int8.onnx)";
+        R"(F:\Coding\Projects\BUILD_YOLO\vision_onnx_starter\models\depth_anything_v2_small\onnx\model.onnx)";
 
     config.labelsPath =
         R"(F:\Coding\Projects\BUILD_YOLO\vision_onnx_starter\models\coco.names)";
