@@ -309,6 +309,34 @@ int main()
 
 Press `Esc` to exit.
 
+
+
+## Live Camera Demo
+
+The repository includes a live camera demo that runs:
+
+- YOLO26 object detection and segmentation on every frame
+- Depth Anything in a background thread
+- object-relative depth using the newest available depth map
+- annotated boxes, masks, confidence, and depth zones
+
+The threaded design prevents the slow depth model from blocking the camera feed.
+
+### Build
+
+Configure the project first:
+
+```powershell
+cmake `
+  -S . `
+  -B build `
+  -A x64 `
+  -DOpenCV_DIR="PATH_TO_OPENCV_CONFIG" `
+  -DONNXRUNTIME_ROOT="PATH_TO_ONNXRUNTIME"
+
+
+
+
 ## Current performance
 
 Development machine:
