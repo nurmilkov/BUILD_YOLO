@@ -68,3 +68,20 @@ target_link_libraries(depth_test PRIVATE
     ${OpenCV_LIBS}
     "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
 )
+
+add_executable(vision_demo
+    src/vision_demo.cpp
+    src/vision_pipeline.cpp
+    src/depth_engine.cpp
+)
+
+target_include_directories(vision_demo PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
+    ${ONNXRUNTIME_ROOT}/include
+)
+
+target_link_libraries(vision_demo PRIVATE
+    ${OpenCV_LIBS}
+    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)
