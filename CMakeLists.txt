@@ -88,7 +88,9 @@ target_link_libraries(vision_demo PRIVATE
 
 add_executable(vision_camera
     src/vision_camera.cpp
-    src/realtime_vision_pipeline.cpp
+    src/object_detector.cpp
+    src/depth_estimator.cpp
+    src/vision_fusion.cpp
     src/depth_engine.cpp
 )
 
@@ -103,13 +105,53 @@ target_link_libraries(vision_camera PRIVATE
     "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
 )
 
-target_include_directories(vision_camera PRIVATE
+add_executable(object_detector_demo
+    src/object_detector_demo.cpp
+    src/object_detector.cpp
+)
+
+target_include_directories(object_detector_demo PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
     ${ONNXRUNTIME_ROOT}/include
 )
 
-target_link_libraries(vision_camera PRIVATE
+target_link_libraries(object_detector_demo PRIVATE
+    ${OpenCV_LIBS}
+    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)
+
+add_executable(depth_estimator_demo
+    src/depth_estimator_demo.cpp
+    src/depth_estimator.cpp
+    src/depth_engine.cpp
+)
+
+target_include_directories(depth_estimator_demo PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${ONNXRUNTIME_ROOT}/include
+)
+
+target_link_libraries(depth_estimator_demo PRIVATE
+    ${OpenCV_LIBS}
+    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)
+
+add_executable(vision_fusion_demo
+    src/vision_fusion_demo.cpp
+    src/vision_fusion.cpp
+    src/object_detector.cpp
+    src/depth_estimator.cpp
+    src/depth_engine.cpp
+)
+
+target_include_directories(vision_fusion_demo PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
+    ${ONNXRUNTIME_ROOT}/include
+)
+
+target_link_libraries(vision_fusion_demo PRIVATE
     ${OpenCV_LIBS}
     "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
 )
