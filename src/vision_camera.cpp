@@ -145,10 +145,7 @@ void drawDetections(
 
 int main()
 {
-    try
-    {
-        ObjectDetectorConfig detectorConfig;
-
+    ObjectDetectorConfig detectorConfig;
         detectorConfig.modelPath =
             R"(models\yolo26n-seg-640.onnx)";
 
@@ -225,12 +222,10 @@ int main()
         DetectionResult latestDetections;
         bool hasDetectionResult = false;
 
-        std::thread depthWorker(
-            [&]()
-            {
-                try
-                {
-                    while (!stopRequested)
+       std::thread depthWorker(
+    [&]()
+    {
+        while (!stopRequested)
                     {
                         SharedFrame frame;
                         std::uint64_t workerFrameId = 0;
@@ -277,27 +272,14 @@ int main()
 
                             latestDepth = std::move(result);
                             hasDepthResult = true;
-                        }
-                    }
-                }
-                catch (const std::exception& exception)
-                {
-                    std::cerr
-                        << "Depth worker error: "
-                        << exception.what()
-                        << '\n';
-
-                    stopRequested = true;
-                    detectionCondition.notify_all();
-                }
-            });
+                            }
+        }
+    });
 
         std::thread detectionWorker(
-            [&]()
-            {
-                try
-                {
-                    while (!stopRequested)
+    [&]()
+    {
+        while (!stopRequested)
                     {
                         SharedFrame frame;
                         std::uint64_t workerFrameId = 0;
@@ -346,20 +328,9 @@ int main()
                                 std::move(result);
 
                             hasDetectionResult = true;
-                        }
-                    }
-                }
-                catch (const std::exception& exception)
-                {
-                    std::cerr
-                        << "Detection worker error: "
-                        << exception.what()
-                        << '\n';
-
-                    stopRequested = true;
-                    depthCondition.notify_all();
-                }
-            });
+                          }
+        }
+    });
 
         bool continuousDetection = false;
         int requestedDetectionBurst = 0;
@@ -687,15 +658,5 @@ int main()
         camera.release();
         cv::destroyAllWindows();
 
-        return 0;
-    }
-    catch (const std::exception& exception)
-    {
-        std::cerr
-            << "Error: "
-            << exception.what()
-            << '\n';
-
-        return 1;
-    }
+    return 0;
 }
