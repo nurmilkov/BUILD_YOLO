@@ -185,7 +185,10 @@ int main()
         camera.set(cv::CAP_PROP_FRAME_HEIGHT, 720);
 
         std::atomic<bool> stopRequested{false};
-
+	/*
+ 	* Only one neural-network inference may run at a time.
+ 	*/
+	std::mutex inferenceMutex;
         /*
          * Depth input: only the newest pending frame is retained.
          */
@@ -261,10 +264,17 @@ int main()
                             continue;
                         }
 
-                        IndependentDepthResult result =
-                            depthEstimator.estimate(
-                                *frame,
-                                workerFrameId);
+                        IndependentDepthResult result;
+
+{
+    std::lock_guard<std::mutex> inferenceLock(
+        inferenceMutex);
+
+    result =
+        depthEstimator.estimate(
+            *frame,
+            workerFrameId);
+}
 
                         {
                             std::lock_guard<std::mutex> lock(
@@ -315,10 +325,17 @@ int main()
                             continue;
                         }
 
-                        DetectionResult result =
-                            detector.detect(
-                                *frame,
-                                workerFrameId);
+                        DetectionResult result;
+
+{
+    std::lock_guard<std::mutex> inferenceLock(
+        inferenceMutex);
+
+    result =
+        detector.detect(
+            *frame,
+            workerFrameId);
+}
 
                         {
                             std::lock_guard<std::mutex> lock(
