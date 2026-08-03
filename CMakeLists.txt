@@ -92,6 +92,7 @@ add_executable(vision_camera
     src/depth_estimator.cpp
     src/vision_fusion.cpp
     src/depth_engine.cpp
+    src/midas_small_engine.cpp
 )
 
 target_include_directories(vision_camera PRIVATE
@@ -152,6 +153,33 @@ target_include_directories(vision_fusion_demo PRIVATE
 )
 
 target_link_libraries(vision_fusion_demo PRIVATE
+    ${OpenCV_LIBS}
+    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)
+
+add_executable(inspect_onnx
+    src/inspect_onnx.cpp
+)
+
+target_include_directories(inspect_onnx PRIVATE
+    ${ONNXRUNTIME_ROOT}/include
+)
+
+target_link_libraries(inspect_onnx PRIVATE
+    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)
+
+add_executable(midas_small_demo
+    src/midas_small_demo.cpp
+    src/midas_small_engine.cpp
+)
+
+target_include_directories(midas_small_demo PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${ONNXRUNTIME_ROOT}/include
+)
+
+target_link_libraries(midas_small_demo PRIVATE
     ${OpenCV_LIBS}
     "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
 )

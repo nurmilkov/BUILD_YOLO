@@ -1,5 +1,5 @@
 #pragma once
-
+#include "midas_small_engine.h"
 #include <cstdint>
 #include <memory>
 
@@ -38,5 +38,6 @@ public:
 
 private:
     DepthEstimatorConfig config_;
-    std::unique_ptr<DepthEngine> engine_;
+    std::unique_ptr<DepthEngine> depthAnythingEngine_;
+std::unique_ptr<MidasSmallEngine> midasEngine_;
 };

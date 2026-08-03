@@ -20,11 +20,26 @@ DepthEstimator::DepthEstimator(
         std::filesystem::path(
             config_.modelPath).wstring();
 
-    engine_ =
-        std::make_unique<DepthEngine>(
-            modelPath);
-}
+    switch (config_.backend)
+    {
+        case DepthBackend::DepthAnythingV2:
+            depthAnythingEngine_ =
+                std::make_unique<DepthEngine>(
+                    modelPath);
+            break;
 
+        case DepthBackend::MidasSmall:
+            midasEngine_ =
+                std::make_unique<MidasSmallEngine>(
+                    modelPath,
+                    config_.intraOpThreads);
+            break;
+
+        default:
+            throw std::invalid_argument(
+                "Unsupported depth backend");
+    }
+}
 
 IndependentDepthResult DepthEstimator::estimate(
     const cv::Mat& frameBgr,
@@ -36,8 +51,26 @@ IndependentDepthResult DepthEstimator::estimate(
             "DepthEstimator received an empty frame");
     }
 
-    DepthResult engineResult =
-        engine_->estimate(frameBgr);
+    DepthResult engineResult;
+
+switch (config_.backend)
+{
+    case DepthBackend::DepthAnythingV2:
+        engineResult =
+            depthAnythingEngine_->estimate(
+                frameBgr);
+        break;
+
+    case DepthBackend::MidasSmall:
+        engineResult =
+            midasEngine_->estimate(
+                frameBgr);
+        break;
+
+    default:
+        throw std::runtime_error(
+            "DepthEstimator has no valid backend");
+}
 
     IndependentDepthResult result;
 

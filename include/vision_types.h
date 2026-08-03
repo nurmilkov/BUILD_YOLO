@@ -19,16 +19,24 @@ struct ObjectDetectorConfig
 };
 
 
+enum class DepthBackend
+{
+    DepthAnythingV2,
+    MidasSmall
+};
+
 struct DepthEstimatorConfig
 {
     std::string modelPath;
+
+    DepthBackend backend =
+        DepthBackend::DepthAnythingV2;
 
     int targetWidth = 518;
     int targetHeight = 518;
 
     int intraOpThreads = 0;
 };
-
 
 struct DepthStatistics
 {
