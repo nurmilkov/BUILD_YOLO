@@ -1,10 +1,11 @@
+#include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -21,34 +22,78 @@
 
 namespace
 {
+using SharedFrame = std::shared_ptr<const cv::Mat>;
+
+std::uint64_t frameAge(
+    std::uint64_t currentFrameId,
+    std::uint64_t resultFrameId)
+{
+    if (currentFrameId < resultFrameId)
+    {
+        return 0;
+    }
+
+    return currentFrameId - resultFrameId;
+}
+
+
+std::uint64_t frameDistance(
+    std::uint64_t first,
+    std::uint64_t second)
+{
+    return first >= second
+        ? first - second
+        : second - first;
+}
+
+
 void drawDetections(
     cv::Mat& frame,
     const DetectionResult& detections,
     const FusionResult* fusion)
 {
+    /*
+     * Create only one overlay for all masks.
+     * The previous version cloned the full image once per object.
+     */
+    cv::Mat overlay;
+    bool hasAnyMask = false;
+
+    for (const DetectedObject& object : detections.objects)
+    {
+        if (object.mask.empty())
+        {
+            continue;
+        }
+
+        if (!hasAnyMask)
+        {
+            overlay = frame.clone();
+            hasAnyMask = true;
+        }
+
+        overlay.setTo(
+            cv::Scalar(0, 180, 255),
+            object.mask);
+    }
+
+    if (hasAnyMask)
+    {
+        cv::addWeighted(
+            overlay,
+            0.35,
+            frame,
+            0.65,
+            0.0,
+            frame);
+    }
+
     for (std::size_t index = 0;
          index < detections.objects.size();
          ++index)
     {
         const DetectedObject& object =
             detections.objects[index];
-
-        if (!object.mask.empty())
-        {
-            cv::Mat overlay = frame.clone();
-
-            overlay.setTo(
-                cv::Scalar(0, 180, 255),
-                object.mask);
-
-            cv::addWeighted(
-                overlay,
-                0.35,
-                frame,
-                0.65,
-                0.0,
-                frame);
-        }
 
         cv::rectangle(
             frame,
@@ -68,16 +113,15 @@ void drawDetections(
         if (fusion != nullptr &&
             index < fusion->objects.size())
         {
-            const DepthStatistics& depth =
+            const DepthStatistics& statistics =
                 fusion->objects[index].normalizedDepth;
 
-            if (depth.valid)
+            if (statistics.valid)
             {
                 label
-                    << " min=" << std::setprecision(2)
-                    << depth.minimum
-                    << " max=" << depth.maximum
-                    << " mean=" << depth.mean;
+                    << " min=" << statistics.minimum
+                    << " max=" << statistics.maximum
+                    << " mean=" << statistics.mean;
             }
         }
 
@@ -88,7 +132,7 @@ void drawDetections(
                 object.box.x,
                 std::max(20, object.box.y - 6)),
             cv::FONT_HERSHEY_SIMPLEX,
-            0.45,
+            0.43,
             cv::Scalar(0, 255, 0),
             1,
             cv::LINE_AA);
@@ -118,6 +162,9 @@ int main()
         depthConfig.modelPath =
             R"(models\depth_anything_v2_small\onnx\model.onnx)";
 
+        /*
+         * Each model is owned by exactly one worker thread.
+         */
         ObjectDetector detector(detectorConfig);
         DepthEstimator depthEstimator(depthConfig);
 
@@ -137,96 +184,207 @@ int main()
 
         std::atomic<bool> stopRequested{false};
 
+        /*
+         * Depth input: only the newest pending frame is retained.
+         */
         std::mutex depthInputMutex;
         std::condition_variable depthCondition;
 
-        cv::Mat pendingDepthFrame;
+        SharedFrame pendingDepthFrame;
         std::uint64_t pendingDepthFrameId = 0;
         bool hasPendingDepthFrame = false;
 
+        /*
+         * Latest completed depth result.
+         */
         std::mutex depthResultMutex;
+
         IndependentDepthResult latestDepth;
         bool hasDepthResult = false;
 
         /*
-         * The depth thread owns the calls to DepthEstimator.
-         *
-         * Only the newest waiting camera frame is retained. If depth is
-         * slower than the camera, obsolete queued frames are discarded.
+         * Detection input: only the newest pending request is retained.
          */
+        std::mutex detectionInputMutex;
+        std::condition_variable detectionCondition;
+
+        SharedFrame pendingDetectionFrame;
+        std::uint64_t pendingDetectionFrameId = 0;
+        bool hasPendingDetectionFrame = false;
+
+        /*
+         * Latest completed detection result.
+         */
+        std::mutex detectionResultMutex;
+
+        DetectionResult latestDetections;
+        bool hasDetectionResult = false;
+
         std::thread depthWorker(
             [&]()
             {
-                while (!stopRequested)
+                try
                 {
-                    cv::Mat frame;
-                    std::uint64_t frameId = 0;
-
+                    while (!stopRequested)
                     {
-                        std::unique_lock<std::mutex> lock(
-                            depthInputMutex);
+                        SharedFrame frame;
+                        std::uint64_t workerFrameId = 0;
 
-                        depthCondition.wait(
-                            lock,
-                            [&]()
-                            {
-                                return stopRequested ||
-                                       hasPendingDepthFrame;
-                            });
-
-                        if (stopRequested)
                         {
-                            break;
+                            std::unique_lock<std::mutex> lock(
+                                depthInputMutex);
+
+                            depthCondition.wait(
+                                lock,
+                                [&]()
+                                {
+                                    return stopRequested ||
+                                           hasPendingDepthFrame;
+                                });
+
+                            if (stopRequested)
+                            {
+                                break;
+                            }
+
+                            frame =
+                                std::move(pendingDepthFrame);
+
+                            workerFrameId =
+                                pendingDepthFrameId;
+
+                            hasPendingDepthFrame = false;
                         }
 
-                        frame =
-                            std::move(pendingDepthFrame);
+                        if (!frame || frame->empty())
+                        {
+                            continue;
+                        }
 
-                        frameId = pendingDepthFrameId;
-                        hasPendingDepthFrame = false;
+                        IndependentDepthResult result =
+                            depthEstimator.estimate(
+                                *frame,
+                                workerFrameId);
+
+                        {
+                            std::lock_guard<std::mutex> lock(
+                                depthResultMutex);
+
+                            latestDepth = std::move(result);
+                            hasDepthResult = true;
+                        }
                     }
+                }
+                catch (const std::exception& exception)
+                {
+                    std::cerr
+                        << "Depth worker error: "
+                        << exception.what()
+                        << '\n';
 
-                    if (frame.empty())
-                    {
-                        continue;
-                    }
-
-                    IndependentDepthResult result =
-                        depthEstimator.estimate(
-                            frame,
-                            frameId);
-
-                    {
-                        std::lock_guard<std::mutex> lock(
-                            depthResultMutex);
-
-                        latestDepth = std::move(result);
-                        hasDepthResult = true;
-                    }
+                    stopRequested = true;
+                    detectionCondition.notify_all();
                 }
             });
 
-        bool continuousDetection = true;
-        bool requestSingleDetection = false;
+        std::thread detectionWorker(
+            [&]()
+            {
+                try
+                {
+                    while (!stopRequested)
+                    {
+                        SharedFrame frame;
+                        std::uint64_t workerFrameId = 0;
 
-        DetectionResult latestDetections;
-        bool hasDetections = false;
+                        {
+                            std::unique_lock<std::mutex> lock(
+                                detectionInputMutex);
 
-        double latestDetectionTimeMs = 0.0;
+                            detectionCondition.wait(
+                                lock,
+                                [&]()
+                                {
+                                    return stopRequested ||
+                                           hasPendingDetectionFrame;
+                                });
 
-        std::uint64_t frameId = 0;
+                            if (stopRequested)
+                            {
+                                break;
+                            }
+
+                            frame =
+                                std::move(pendingDetectionFrame);
+
+                            workerFrameId =
+                                pendingDetectionFrameId;
+
+                            hasPendingDetectionFrame = false;
+                        }
+
+                        if (!frame || frame->empty())
+                        {
+                            continue;
+                        }
+
+                        DetectionResult result =
+                            detector.detect(
+                                *frame,
+                                workerFrameId);
+
+                        {
+                            std::lock_guard<std::mutex> lock(
+                                detectionResultMutex);
+
+                            latestDetections =
+                                std::move(result);
+
+                            hasDetectionResult = true;
+                        }
+                    }
+                }
+                catch (const std::exception& exception)
+                {
+                    std::cerr
+                        << "Detection worker error: "
+                        << exception.what()
+                        << '\n';
+
+                    stopRequested = true;
+                    depthCondition.notify_all();
+                }
+            });
+
+        bool continuousDetection = false;
+        int requestedDetectionBurst = 0;
+
+        std::uint64_t currentFrameId = 0;
+
+        /*
+         * Hide detections that are too old for the current camera image.
+         * Increase this value if boxes disappear too quickly.
+         */
+        constexpr std::uint64_t maximumDetectionAge = 150;
+
+        /*
+         * Only attach depth when both results came from reasonably close
+         * camera frames.
+         */
+        constexpr std::uint64_t maximumFusionDistance = 30;
 
         std::cout
             << "Camera opened successfully.\n"
             << "D: toggle continuous detection\n"
-            << "Space: run one detection\n"
+            << "Space: request one detection\n"
             << "Q or Escape: exit\n";
 
-        while (true)
+        while (!stopRequested)
         {
-            cv::Mat frame;
+            cv::Mat cameraFrame;
 
-            if (!camera.read(frame) || frame.empty())
+            if (!camera.read(cameraFrame) ||
+                cameraFrame.empty())
             {
                 std::cerr
                     << "Received an empty camera frame.\n";
@@ -234,38 +392,63 @@ int main()
                 break;
             }
 
-            ++frameId;
+            ++currentFrameId;
 
             /*
-             * A clone is necessary here because the camera/backend may reuse
-             * the original frame memory on the next capture.
+             * One pixel copy per captured frame.
              *
-             * Only one waiting depth frame is kept.
+             * Depth and detection workers share this immutable image.
+             * The previous design made separate full copies for different
+             * processing paths.
              */
+            SharedFrame sharedFrame =
+                std::make_shared<const cv::Mat>(
+                    cameraFrame.clone());
+
             {
                 std::lock_guard<std::mutex> lock(
                     depthInputMutex);
 
-                pendingDepthFrame = frame.clone();
-                pendingDepthFrameId = frameId;
+                pendingDepthFrame = sharedFrame;
+                pendingDepthFrameId = currentFrameId;
                 hasPendingDepthFrame = true;
             }
 
             depthCondition.notify_one();
 
             if (continuousDetection ||
-                requestSingleDetection)
+                requestedDetectionBurst > 0)
             {
-                latestDetections =
-                    detector.detect(
-                        frame,
-                        frameId);
+                bool requestQueued = false;
 
-                latestDetectionTimeMs =
-                    latestDetections.inferenceTimeMs;
+                {
+                    std::lock_guard<std::mutex> lock(
+                        detectionInputMutex);
 
-                hasDetections = true;
-                requestSingleDetection = false;
+                    /*
+                     * Do not overwrite a frame that is already waiting.
+                     * This ensures each burst request is actually processed.
+                     */
+                    if (!hasPendingDetectionFrame)
+                    {
+                        pendingDetectionFrame = sharedFrame;
+                        pendingDetectionFrameId = currentFrameId;
+                        hasPendingDetectionFrame = true;
+
+                        requestQueued = true;
+                    }
+                }
+
+                if (requestQueued)
+                {
+                    detectionCondition.notify_one();
+
+                    if (!continuousDetection &&
+                        requestedDetectionBurst > 0)
+                    {
+                        --requestedDetectionBurst;
+                    }
+                }
             }
 
             IndependentDepthResult depthSnapshot;
@@ -278,42 +461,76 @@ int main()
                 if (hasDepthResult)
                 {
                     /*
-                     * cv::Mat members use shared reference-counted storage.
-                     * This copies only their small headers, not every pixel.
+                     * cv::Mat data remains shared and reference-counted.
+                     * Full depth images are not cloned here.
                      */
                     depthSnapshot = latestDepth;
                     depthAvailable = true;
                 }
             }
 
-            cv::Mat display = frame.clone();
+            DetectionResult detectionSnapshot;
+            bool detectionAvailable = false;
 
-            FusionResult fusion;
-            bool hasFusion = false;
-
-            if (hasDetections && depthAvailable)
             {
-                /*
-                 * The models run independently. Their frame IDs may differ
-                 * because depth is much slower.
-                 *
-                 * For now we allow approximate live fusion and display both
-                 * frame IDs. Later we can reject results that are too old.
-                 */
-                fusion =
-                    VisionFusion::attachDepth(
-                        latestDetections,
-                        depthSnapshot);
+                std::lock_guard<std::mutex> lock(
+                    detectionResultMutex);
 
-                hasFusion = true;
+                if (hasDetectionResult)
+                {
+                    detectionSnapshot =
+                        latestDetections;
+
+                    detectionAvailable = true;
+                }
             }
 
-            if (hasDetections)
+            const std::uint64_t detectionAge =
+                detectionAvailable
+                    ? frameAge(
+                        currentFrameId,
+                        detectionSnapshot.frameId)
+                    : 0;
+
+            const bool detectionFresh =
+                detectionAvailable &&
+                detectionAge <= maximumDetectionAge;
+
+            FusionResult fusion;
+            bool fusionAvailable = false;
+
+            if (detectionFresh && depthAvailable)
+            {
+                const std::uint64_t distance =
+                    frameDistance(
+                        detectionSnapshot.frameId,
+                        depthSnapshot.frameId);
+
+                if (distance <= maximumFusionDistance)
+                {
+                    fusion =
+                        VisionFusion::attachDepth(
+                            detectionSnapshot,
+                            depthSnapshot);
+
+                    fusionAvailable = true;
+                }
+            }
+
+            /*
+             * One display copy is necessary because drawing must not modify
+             * the captured image shared by the inference workers.
+             */
+            cv::Mat display = cameraFrame.clone();
+
+            if (detectionFresh)
             {
                 drawDetections(
                     display,
-                    latestDetections,
-                    hasFusion ? &fusion : nullptr);
+                    detectionSnapshot,
+                    fusionAvailable
+                        ? &fusion
+                        : nullptr);
             }
 
             std::ostringstream status;
@@ -322,14 +539,23 @@ int main()
                 << std::fixed
                 << std::setprecision(1)
                 << "Detection: "
-                << (continuousDetection ? "continuous" : "on demand")
-                << " | Objects: "
-                << (hasDetections
-                        ? latestDetections.objects.size()
-                        : 0)
-                << " | Det: "
-                << latestDetectionTimeMs
-                << " ms";
+                << (continuousDetection
+                        ? "continuous"
+                        : "on demand");
+
+            if (detectionAvailable)
+            {
+                status
+                    << " | Det: "
+                    << detectionSnapshot.inferenceTimeMs
+                    << " ms"
+                    << " | Det age: "
+                    << detectionAge;
+            }
+            else
+            {
+                status << " | Det: waiting";
+            }
 
             if (depthAvailable)
             {
@@ -338,13 +564,18 @@ int main()
                     << depthSnapshot.inferenceTimeMs
                     << " ms"
                     << " | Depth age: "
-                    << (frameId - depthSnapshot.frameId)
-                    << " frames";
+                    << frameAge(
+                        currentFrameId,
+                        depthSnapshot.frameId);
             }
             else
             {
                 status << " | Depth: waiting";
             }
+
+            status
+                << " | Fusion: "
+                << (fusionAvailable ? "yes" : "no");
 
             cv::rectangle(
                 display,
@@ -357,7 +588,7 @@ int main()
                 status.str(),
                 cv::Point(10, 27),
                 cv::FONT_HERSHEY_SIMPLEX,
-                0.55,
+                0.52,
                 cv::Scalar(255, 255, 255),
                 1,
                 cv::LINE_AA);
@@ -369,22 +600,9 @@ int main()
             if (depthAvailable &&
                 !depthSnapshot.colorizedDepth.empty())
             {
-                cv::Mat depthDisplay =
-                    depthSnapshot.colorizedDepth.clone();
-
-                cv::putText(
-                    depthDisplay,
-                    "Independent asynchronous depth",
-                    cv::Point(10, 30),
-                    cv::FONT_HERSHEY_SIMPLEX,
-                    0.7,
-                    cv::Scalar(255, 255, 255),
-                    2,
-                    cv::LINE_AA);
-
                 cv::imshow(
                     "Depth Map",
-                    depthDisplay);
+                    depthSnapshot.colorizedDepth);
             }
 
             const int key = cv::waitKey(1);
@@ -411,16 +629,26 @@ int main()
 
             if (key == ' ')
             {
-                requestSingleDetection = true;
+                requestedDetectionBurst = 3;
+
+                std::cout
+                    << "Requested 3-frame detection burst.\n";
             }
         }
 
         stopRequested = true;
+
         depthCondition.notify_all();
+        detectionCondition.notify_all();
 
         if (depthWorker.joinable())
         {
             depthWorker.join();
+        }
+
+        if (detectionWorker.joinable())
+        {
+            detectionWorker.join();
         }
 
         camera.release();
