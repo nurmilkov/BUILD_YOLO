@@ -1,147 +1,233 @@
-<<<<<<< HEAD
-[README.md](https://github.com/user-attachments/files/30499177/README.md)
-=======
->>>>>>> a09fb80 (Add realtime threaded vision pipeline and camera demo)
-# BUILD_YOLO
+# BUILD_YOLO Vision Module
 
-C++ vision pipeline that combines:
+A native C++ vision module for object detection, instance segmentation, monocular depth estimation, and optional per-object depth fusion.
 
-- YOLO26n object detection
-- Instance segmentation
-- Monocular depth estimation
-- One relative-depth value per detected object
-- Near / medium / far depth classification
-- Annotated output images
+The module is being developed for later integration with the BUILD drone and ground-station software. Runtime inference is performed in C++ using OpenCV, ONNX Runtime, and YOLOs-CPP. Python is only needed when exporting models to ONNX.
 
-The project exposes one main C++ API:
+## Current Status
+
+Implemented:
+
+- Native C++ inference
+- YOLO26n-Seg object detection and instance segmentation
+- COCO class labels, confidence filtering, and NMS
+- MiDaS Small monocular relative-depth estimation
+- Separate object-detection and depth APIs
+- Optional fusion of segmentation masks with depth maps
+- Per-object minimum, maximum, and mean relative depth
+- Live 1280×720 camera capture and display
+- Asynchronous camera, detection, and depth processing
+- On-demand three-frame detection bursts
+- Optional continuous detection
+- Serialized neural-network inference so detection and depth do not execute simultaneously
+- Newest-frame replacement instead of building long processing queues
+- Reduced unnecessary `cv::Mat` cloning
+- Live camera FPS, inference latency, and result-age display
+- Fail-fast worker behavior instead of broad exception handling
+
+Not yet finalized:
+
+- Hardware-specific GPU acceleration
+- Confirmed 30 FPS object-detection inference
+- Metric distance in metres
+- Deployment on the final Linux drone companion computer
+
+## Architecture
+
+Detection and depth are independent modules.
 
 ```cpp
-VisionPipeline pipeline(config);
-VisionResult result = pipeline.processFrame(frame);
+ObjectDetector detector(detectorConfig);
+DetectionResult detections =
+    detector.detect(frame, frameId);
 ```
 
-Internally, the pipeline uses two ONNX models:
+```cpp
+DepthEstimator depthEstimator(depthConfig);
+IndependentDepthResult depth =
+    depthEstimator.estimate(frame, frameId);
+```
 
-1. `YOLO26n-Seg` for detection and segmentation
-2. `Depth Anything V2 Small` for relative depth estimation
+Fusion is optional:
 
-## Important limitation
+```cpp
+FusionResult fusion =
+    VisionFusion::attachDepth(
+        detections,
+        depth);
+```
 
-The depth model returns **relative depth**, not guaranteed distance in meters.
+This allows another application to run object detection only, depth only, both at different times, or combine results only when required.
 
-A larger normalized depth value currently means that an object appears nearer within the current frame. Metric distance requires calibration, a metric-depth model, stereo vision, LiDAR, or another distance sensor.
-
-## Repository structure
+## Processing Design
 
 ```text
-BUILD_YOLO/
+1280×720 camera frame
+        |
+        +------------------------+
+        |                        |
+        v                        v
+Object-detection request     Depth request
+        |                        |
+        v                        v
+YOLO26n-Seg                MiDaS Small
+        |                        |
+        v                        v
+Boxes, classes, masks      Relative depth map
+        |                        |
+        +-----------+------------+
+                    |
+             Optional fusion
+                    |
+                    v
+ Min / max / mean relative depth
+       for each detected object
+```
+
+Detection and depth use separate worker threads, but a shared inference mutex prevents both neural networks from running at the same time. Camera capture and display remain responsive while inference is running.
+
+Only the newest pending frame is retained for each worker. Obsolete frames are replaced rather than queued.
+
+## Performance
+
+Measured on:
+
+```text
+CPU: Intel Core i7-9700K
+GPU: NVIDIA GTX 1060 6 GB
+Execution provider: ONNX Runtime CPU
+Build: 64-bit Release
+Camera: 1280×720
+YOLO tensor: 640×640
+MiDaS tensor: 256×256
+```
+
+Observed results:
+
+| Test | Approximate result |
+|---|---:|
+| Camera display | 28–34 FPS |
+| MiDaS Small isolated average | 24.7 ms |
+| MiDaS Small isolated estimated rate | 40.5 FPS |
+| MiDaS Small live, depth only | about 19.7 ms |
+| MiDaS Small depth-only rate | about 50 FPS |
+| YOLO isolated image test | about 55.0 ms |
+| YOLO isolated rate | about 18 FPS |
+| YOLO live camera | about 110–126 ms |
+| YOLO live rate | about 8–9 FPS |
+
+Depth meets the 30-runs-per-second target when used independently. The remaining major performance limitation is YOLO segmentation on the current CPU.
+
+The camera is captured and displayed at 1280×720. The current YOLO ONNX model uses a 640×640 internal input tensor and maps results back to the original camera frame.
+
+## Repository Structure
+
+```text
+vision_onnx_starter/
+├── CMakeLists.txt
+├── README.md
 ├── include/
 │   ├── depth_engine.h
-│   ├── vision_pipeline.h
+│   ├── depth_estimator.h
+│   ├── midas_small_engine.h
+│   ├── object_detector.h
+│   ├── vision_fusion.h
 │   └── vision_types.h
 ├── src/
 │   ├── depth_engine.cpp
-│   ├── vision_pipeline.cpp
-│   ├── vision_demo.cpp
-│   ├── depth_test.cpp
-│   └── main.cpp
+│   ├── depth_estimator.cpp
+│   ├── depth_estimator_demo.cpp
+│   ├── inspect_onnx.cpp
+│   ├── main.cpp
+│   ├── midas_small_demo.cpp
+│   ├── midas_small_engine.cpp
+│   ├── object_detector.cpp
+│   ├── object_detector_demo.cpp
+│   ├── vision_camera.cpp
+│   ├── vision_fusion.cpp
+│   └── vision_fusion_demo.cpp
 ├── models/
-│   ├── yolo26n-seg-640.onnx
 │   ├── coco.names
-│   └── depth_anything_v2_small/
-│       ├── config.json
-│       ├── preprocessor_config.json
-│       └── onnx/
-│           └── model_int8.onnx
+│   ├── yolo26n-seg-640.onnx
+│   └── midas_v21_small/
+│       └── model-small.onnx
 ├── third_party/
 │   └── YOLOs-CPP/
 ├── test_images/
-├── results/
-├── CMakeLists.txt
-└── README.md
+└── build/
 ```
+
+`third_party/YOLOs-CPP` is included as a Git submodule.
+
+Local development folders such as `build/`, `.venv/`, OpenCV, and ONNX Runtime installations should not be committed unless intentionally required.
 
 ## Requirements
 
-- Windows 10 or Windows 11
-- Visual Studio with Desktop development with C++
+### Common
+
+- C++17 compiler
 - CMake
+- Git
 - OpenCV
 - ONNX Runtime
-- Git
+- YOLOs-CPP submodule
 
-Tested configuration:
+### Tested Windows configuration
 
 ```text
+Windows 10/11
+Visual Studio 18 2026
 OpenCV 4.15.0-dev
 ONNX Runtime 1.28.0 CPU
-Visual Studio 18 2026
 64-bit Release build
 ```
 
-## Clone the repository
+The source-level APIs are portable C++. The current setup instructions below are Windows-specific because that is the development machine. Linux deployment will require Linux builds of OpenCV and ONNX Runtime and an appropriate CMake generator.
 
-The project uses YOLOs-CPP as a Git submodule.
+## Clone
 
 ```powershell
 git clone --recursive https://github.com/nurmilkov/BUILD_YOLO.git
 cd BUILD_YOLO
 ```
 
-When cloned without `--recursive`:
+If cloned without submodules:
 
 ```powershell
 git submodule update --init --recursive
 ```
 
-## Configure
+## Configure on Windows
 
-Replace the example paths with the OpenCV and ONNX Runtime paths on the target computer.
-
-```powershell
-cmake `
-  -S . `
-  -B build `
-  -A x64 `
-  -DOpenCV_DIR="PATH_TO_OPENCV_CONFIG" `
-  -DONNXRUNTIME_ROOT="PATH_TO_ONNXRUNTIME"
-```
-
-Example used during development:
+Replace the example paths with the local OpenCV and ONNX Runtime locations.
 
 ```powershell
-cmake `
-  -S . `
-  -B build `
-  -A x64 `
+cmake -S . -B build -A x64 `
   -DOpenCV_DIR="F:/Coding/Libraries/opencv_install/x64/vc18/lib" `
   -DONNXRUNTIME_ROOT="F:/Coding/Libraries/onnxruntime"
 ```
 
 ## Build
 
+Build everything:
+
 ```powershell
 cmake --build build --config Release
 ```
 
-The integrated demo executable is created at:
-
-```text
-build/Release/vision_demo.exe
-```
-
-## Set runtime DLL paths
-
-Before running, add the OpenCV and ONNX Runtime DLL folders to `PATH` for the current PowerShell session.
+Build individual targets:
 
 ```powershell
-$env:PATH = `
-"PATH_TO_OPENCV_BIN;" +
-"PATH_TO_ONNXRUNTIME_LIB;" +
-$env:PATH
+cmake --build build --config Release --target object_detector_demo
+cmake --build build --config Release --target depth_estimator_demo
+cmake --build build --config Release --target vision_fusion_demo
+cmake --build build --config Release --target midas_small_demo
+cmake --build build --config Release --target vision_camera
 ```
 
-Example:
+## Runtime DLL Paths on Windows
+
+Before running in a new PowerShell session:
 
 ```powershell
 $env:PATH = `
@@ -150,251 +236,161 @@ $env:PATH = `
 $env:PATH
 ```
 
-## Run the integrated demo
+This changes `PATH` only for the current PowerShell window.
+
+## Run the Demos
+
+### Object detection and segmentation
 
 ```powershell
-.\build\Release\vision_demo.exe
+.\build\Release\object_detector_demo.exe `
+  .\test_images\test.jpg
 ```
 
-The demo:
-
-1. Loads the YOLO segmentation model.
-2. Loads the depth model.
-3. Reads the test image.
-4. Detects and segments objects.
-5. Produces a relative-depth map.
-6. Calculates the median depth inside every object mask.
-7. Labels every object as `near`, `medium`, or `far`.
-8. Saves an annotated output image.
-
-Output:
-
-```text
-results/vision_pipeline_output.jpg
-```
-
-## Basic API usage
-
-```cpp
-#include <opencv2/opencv.hpp>
-#include "vision_pipeline.h"
-
-int main()
-{
-    VisionConfig config;
-
-    config.yoloModelPath =
-        "models/yolo26n-seg-640.onnx";
-
-    config.depthModelPath =
-        "models/depth_anything_v2_small/onnx/model_int8.onnx";
-
-    config.labelsPath =
-        "models/coco.names";
-
-    config.useGpu = false;
-    config.confidenceThreshold = 0.35f;
-    config.iouThreshold = 0.45f;
-
-    // Create once and reuse. Model loading is expensive.
-    VisionPipeline pipeline(config);
-
-    cv::Mat frame = cv::imread("test_images/test.jpg");
-
-    if (frame.empty())
-    {
-        return 1;
-    }
-
-    VisionResult result = pipeline.processFrame(frame);
-
-    for (const VisionObject& object : result.objects)
-    {
-        std::cout
-            << object.className
-            << " confidence=" << object.confidence
-            << " relativeDepth=" << object.relativeDepth
-            << " zone=" << object.depthZone
-            << '\n';
-    }
-
-    cv::imwrite(
-        "results/output.jpg",
-        result.annotatedFrame);
-
-    return 0;
-}
-```
-
-## Returned data
-
-Each `VisionObject` contains:
-
-```cpp
-object.classId;
-object.className;
-object.confidence;
-object.box;
-object.mask;
-object.relativeDepth;
-object.depthZone;
-```
-
-The complete `VisionResult` also contains:
-
-```cpp
-result.objects;
-result.rawDepth;
-result.normalizedDepth;
-result.colorizedDepth;
-result.annotatedFrame;
-result.yoloTimeMs;
-result.depthTimeMs;
-result.totalTimeMs;
-```
-
-## Camera example
-
-```cpp
-#include <opencv2/opencv.hpp>
-#include "vision_pipeline.h"
-
-int main()
-{
-    VisionConfig config;
-
-    config.yoloModelPath =
-        "models/yolo26n-seg-640.onnx";
-
-    config.depthModelPath =
-        "models/depth_anything_v2_small/onnx/model_int8.onnx";
-
-    config.labelsPath =
-        "models/coco.names";
-
-    VisionPipeline pipeline(config);
-
-    cv::VideoCapture camera(0);
-
-    if (!camera.isOpened())
-    {
-        return 1;
-    }
-
-    while (true)
-    {
-        cv::Mat frame;
-        camera >> frame;
-
-        if (frame.empty())
-        {
-            break;
-        }
-
-        VisionResult result = pipeline.processFrame(frame);
-
-        cv::imshow(
-            "Integrated Vision",
-            result.annotatedFrame);
-
-        if (cv::waitKey(1) == 27)
-        {
-            break;
-        }
-    }
-
-    return 0;
-}
-```
-
-Press `Esc` to exit.
-
-
-
-## Live Camera Demo
-
-The repository includes a live camera demo that runs:
-
-- YOLO26 object detection and segmentation on every frame
-- Depth Anything in a background thread
-- object-relative depth using the newest available depth map
-- annotated boxes, masks, confidence, and depth zones
-
-The threaded design prevents the slow depth model from blocking the camera feed.
-
-### Build
-
-Configure the project first:
+### MiDaS Small benchmark
 
 ```powershell
-cmake `
-  -S . `
-  -B build `
-  -A x64 `
-  -DOpenCV_DIR="PATH_TO_OPENCV_CONFIG" `
-  -DONNXRUNTIME_ROOT="PATH_TO_ONNXRUNTIME"
-
-
-
-
-## Current performance
-
-Development machine:
-
-```text
-Intel Core i7-9700K
-CPU execution
-640x640 YOLO input
+.\build\Release\midas_small_demo.exe `
+  .\test_images\test.jpg
 ```
 
-Integrated test result:
+### Independent depth API
 
-```text
-Objects detected: 12
-YOLO time: approximately 59 ms
-Depth time: approximately 1045 ms
-Total time: approximately 1123 ms
+```powershell
+.\build\Release\depth_estimator_demo.exe `
+  .\test_images\test.jpg
 ```
 
-The current pipeline is a working prototype, but depth estimation is the main CPU bottleneck.
+### Detection-depth fusion
 
-A practical optimization is:
-
-```text
-YOLO: run every frame
-Depth: run every N frames
+```powershell
+.\build\Release\vision_fusion_demo.exe `
+  .\test_images\test.jpg
 ```
 
-The last valid depth map can be reused between depth updates.
+### Live camera
 
-## How the fusion works
-
-YOLO returns:
-
-- class ID
-- class name
-- confidence
-- bounding box
-- segmentation mask
-
-Depth Anything returns one relative-depth value per pixel.
-
-The pipeline calculates the median normalized-depth value inside each segmentation mask. This produces one relative-depth value for every detected object.
-
-## Model files
-
-Main models used by the integrated pipeline:
-
-```text
-models/yolo26n-seg-640.onnx
-models/depth_anything_v2_small/onnx/model_int8.onnx
-models/coco.names
+```powershell
+.\build\Release\vision_camera.exe
 ```
 
-## License notice
+Live controls:
 
-This project uses YOLOs-CPP as a Git submodule.
+```text
+D       toggle continuous detection
+Space   request a three-frame detection burst
+Q       exit
+Escape  exit
+```
 
-YOLOs-CPP is licensed under AGPL-3.0. Confirm that this license is acceptable before using the project in proprietary or closed-source software.
+The top status bar displays camera FPS, detection latency, detection result age, depth latency, depth result age, and fusion status.
 
-The included machine-learning models may have their own licenses and usage conditions. Review the corresponding model documentation before production deployment.
+## Model Configuration
+
+The live camera currently uses:
+
+```cpp
+detectorConfig.modelPath =
+    R"(models\yolo26n-seg-640.onnx)";
+
+depthConfig.modelPath =
+    R"(models\midas_v21_small\model-small.onnx)";
+
+depthConfig.backend =
+    DepthBackend::MidasSmall;
+```
+
+Detection thresholds:
+
+```cpp
+detectorConfig.confidenceThreshold = 0.35f;
+detectorConfig.iouThreshold = 0.45f;
+```
+
+## Depth Output
+
+MiDaS Small produces relative depth, not calibrated physical distance.
+
+For every detected object, fusion calculates:
+
+```text
+minimum relative depth
+maximum relative depth
+mean relative depth
+```
+
+The values are calculated over the object's segmentation mask rather than over its full rectangular bounding box.
+
+Relative depth cannot be assumed to represent metres. Metric distance would require camera calibration and a suitable metric-depth model, stereo cameras, LiDAR, ultrasonic or other range sensors, or another validated distance-estimation method.
+
+## Copying and Queue Behaviour
+
+The live implementation is designed to reduce avoidable copying:
+
+- one immutable shared camera frame is provided to inference workers;
+- workers retain only the newest pending frame;
+- completed `cv::Mat` results use reference-counted storage;
+- depth snapshots copy matrix headers rather than full pixel buffers;
+- segmentation masks share one visualization overlay;
+- one display copy is retained because drawing must not modify inference input.
+
+This is not completely zero-copy. Camera ownership and display annotation still require controlled copies.
+
+## Error Policy
+
+The live camera application uses fail-fast worker threads. Broad `try/catch` handlers were removed so unexpected inference failures are not silently converted into a partially functioning state.
+
+An exception escaping a worker thread terminates the process.
+
+## Platform and Acceleration Policy
+
+CPU inference remains the portable baseline.
+
+GPU acceleration has intentionally not been hardcoded because the final Linux hardware is not yet confirmed. ONNX Runtime can later use a hardware-appropriate execution provider without changing the public detection and depth APIs.
+
+Possible future backends include:
+
+```text
+CUDA or TensorRT    NVIDIA hardware
+OpenVINO            supported Intel hardware
+CPU                 portable fallback
+Other providers     selected for the final companion computer
+```
+
+The target execution provider should be chosen only after the Linux companion computer and GPU are known.
+
+## Current Limitations
+
+- YOLO segmentation does not yet reach 30 inference FPS on the tested CPU.
+- Depth and detections are relative to different camera frames when requested at different times.
+- Fusion is accepted only when frame IDs are sufficiently close.
+- Depth is relative, not metric.
+- The current YOLO model recognizes the standard COCO classes.
+- GPU acceleration is not configured.
+- Final Linux deployment has not been tested.
+- 1280×720 is the camera resolution; YOLO currently uses a 640×640 model tensor.
+
+## Next Steps
+
+1. Send the modular CPU version for integration feedback.
+2. Confirm the exact Linux companion-computer hardware.
+3. Clarify whether “720p” refers to camera capture or the YOLO input tensor.
+4. Choose the matching ONNX Runtime execution provider.
+5. Optimize YOLO toward 30 FPS on the final hardware.
+6. Add repeatable benchmarks for detection, depth, and combined scheduling.
+7. Integrate structured results with the drone or ground-station control code.
+
+## License Note
+
+Before commercial, proprietary, military, or otherwise restricted deployment, review the licences and model terms for:
+
+- YOLOs-CPP
+- Ultralytics and the YOLO model weights
+- MiDaS Small
+- OpenCV
+- ONNX Runtime
+- any future acceleration provider or model
+
+## Author
+
+Developed as part of the BUILD drone vision and ground-station project.
