@@ -630,12 +630,15 @@ int main()
                     << '\n';
             }
 
-            if (key == ' ')
+                       if (key == ' ')
             {
-                requestedDetectionBurst = 3;
+                if (requestedDetectionBurst == 0)
+                {
+                    requestedDetectionBurst = 3;
 
-                std::cout
-                    << "Requested 3-frame detection burst.\n";
+                    std::cout
+                        << "Requested 3-frame detection burst.\n";
+                }
             }
         }
 
