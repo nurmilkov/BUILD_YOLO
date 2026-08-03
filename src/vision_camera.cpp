@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <exception>
@@ -10,6 +11,7 @@
 #include <sstream>
 #include <thread>
 #include <utility>
+
 
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
@@ -363,6 +365,11 @@ int main()
         int requestedDetectionBurst = 0;
 
         std::uint64_t currentFrameId = 0;
+        auto fpsWindowStart =
+            std::chrono::steady_clock::now();
+
+        std::uint64_t displayedFrames = 0;
+        double cameraFps = 0.0;
 
         /*
          * Hide detections that are too old for the current camera image.
@@ -396,6 +403,24 @@ int main()
             }
 
             ++currentFrameId;
+            ++displayedFrames;
+
+            const auto fpsNow =
+                std::chrono::steady_clock::now();
+
+            const double fpsElapsedSeconds =
+                std::chrono::duration<double>(
+                    fpsNow - fpsWindowStart).count();
+
+            if (fpsElapsedSeconds >= 1.0)
+            {
+                cameraFps =
+                    static_cast<double>(displayedFrames) /
+                    fpsElapsedSeconds;
+
+                displayedFrames = 0;
+                fpsWindowStart = fpsNow;
+            }
 
             /*
              * One pixel copy per captured frame.
@@ -578,7 +603,9 @@ int main()
 
             status
                 << " | Fusion: "
-                << (fusionAvailable ? "yes" : "no");
+                << (fusionAvailable ? "yes" : "no")
+                << " | FPS: "
+                << cameraFps;
 
             cv::rectangle(
                 display,
