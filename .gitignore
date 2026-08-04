@@ -46,3 +46,7 @@ models/depth_anything_v2_small/onnx/model_quantized.onnx
 models/depth_anything_v2_small/onnx/model_uint8.onnx
 
 results/vision_pipeline_output.jpg
+
+build-ggml/
+yolo26_depth_structure.txt
+yolo26_depth_summary.txt
