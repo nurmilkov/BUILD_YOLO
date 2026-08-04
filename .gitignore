@@ -51,3 +51,5 @@ build-ggml/
 yolo26_depth_structure.txt
 yolo26_depth_summary.txt
 build-ggml-depth-loader/
+build-ggml-layer0-test/
+experiments/ggml_layer0_test/data/
