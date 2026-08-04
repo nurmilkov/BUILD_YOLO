@@ -159,10 +159,10 @@ int main()
         DepthEstimatorConfig depthConfig;
 
         depthConfig.modelPath =
-            R"(models\midas_v21_small\model-small.onnx)";
+    R"(models\yolo26n-depth.onnx)";
 
-        depthConfig.backend =
-            DepthBackend::MidasSmall;
+depthConfig.backend =
+    DepthBackend::Yolo26Depth;
 
         /*
          * Each model is owned by exactly one worker thread.

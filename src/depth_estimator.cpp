@@ -1,9 +1,12 @@
 #include "depth_estimator.h"
-
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <opencv2/imgproc.hpp>
+
+
 
 
 DepthEstimator::DepthEstimator(
@@ -34,7 +37,13 @@ DepthEstimator::DepthEstimator(
                     modelPath,
                     config_.intraOpThreads);
             break;
-
+case DepthBackend::Yolo26Depth:
+    yolo26DepthEngine_ =
+        std::make_unique<
+            yolos::depth::YOLODepthEstimator>(
+                config_.modelPath,
+                false);
+    break;
         default:
             throw std::invalid_argument(
                 "Unsupported depth backend");
@@ -67,11 +76,15 @@ switch (config_.backend)
                 frameBgr);
         break;
 
+    case DepthBackend::Yolo26Depth:
+        return estimateYolo26(
+            frameBgr,
+            frameId);
+
     default:
         throw std::runtime_error(
             "DepthEstimator has no valid backend");
 }
-
     IndependentDepthResult result;
 
     /*
@@ -95,6 +108,63 @@ switch (config_.backend)
     return result;
 }
 
+IndependentDepthResult
+DepthEstimator::estimateYolo26(
+    const cv::Mat& frameBgr,
+    std::uint64_t frameId)
+{
+    const auto start =
+        std::chrono::steady_clock::now();
+
+    cv::Mat metricDepth =
+        yolo26DepthEngine_->estimate(
+            frameBgr);
+
+    const auto end =
+        std::chrono::steady_clock::now();
+
+    if (metricDepth.empty())
+    {
+        throw std::runtime_error(
+            "YOLO26 Depth returned an empty depth map");
+    }
+
+    IndependentDepthResult result;
+
+    result.rawDepth =
+        std::move(metricDepth);
+
+    cv::normalize(
+        result.rawDepth,
+        result.normalizedDepth,
+        0.0,
+        1.0,
+        cv::NORM_MINMAX,
+        CV_32FC1);
+
+    cv::Mat depth8Bit;
+
+    result.normalizedDepth.convertTo(
+        depth8Bit,
+        CV_8UC1,
+        255.0);
+
+    cv::Mat invertedDepth =
+        cv::Scalar::all(255) - depth8Bit;
+
+    cv::applyColorMap(
+        invertedDepth,
+        result.colorizedDepth,
+        cv::COLORMAP_TURBO);
+
+    result.inferenceTimeMs =
+        std::chrono::duration<double, std::milli>(
+            end - start).count();
+
+    result.frameId = frameId;
+
+    return result;
+}
 
 DepthStatistics DepthEstimator::statisticsInMask(
     const cv::Mat& depthMap,

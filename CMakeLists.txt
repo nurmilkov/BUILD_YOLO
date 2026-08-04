@@ -126,13 +126,13 @@ add_executable(depth_estimator_demo
     src/depth_estimator_demo.cpp
     src/depth_estimator.cpp
     src/depth_engine.cpp
+    src/midas_small_engine.cpp
 )
-
 target_include_directories(depth_estimator_demo PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
     ${ONNXRUNTIME_ROOT}/include
 )
-
 target_link_libraries(depth_estimator_demo PRIVATE
     ${OpenCV_LIBS}
     "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
@@ -144,8 +144,8 @@ add_executable(vision_fusion_demo
     src/object_detector.cpp
     src/depth_estimator.cpp
     src/depth_engine.cpp
+    src/midas_small_engine.cpp
 )
-
 target_include_directories(vision_fusion_demo PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
@@ -182,4 +182,19 @@ target_include_directories(midas_small_demo PRIVATE
 target_link_libraries(midas_small_demo PRIVATE
     ${OpenCV_LIBS}
     "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
+)
+
+add_executable(yolo_depth_demo
+    src/yolo_depth_demo.cpp
+)
+
+target_include_directories(yolo_depth_demo PRIVATE
+    ${OpenCV_INCLUDE_DIRS}
+    ${ONNXRUNTIME_ROOT}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
+)
+
+target_link_libraries(yolo_depth_demo PRIVATE
+    ${OpenCV_LIBS}
+    ${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib
 )

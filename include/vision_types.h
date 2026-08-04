@@ -22,9 +22,9 @@ struct ObjectDetectorConfig
 enum class DepthBackend
 {
     DepthAnythingV2,
-    MidasSmall
+    MidasSmall,
+    Yolo26Depth
 };
-
 struct DepthEstimatorConfig
 {
     std::string modelPath;
