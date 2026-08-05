@@ -8,7 +8,7 @@ else()
 endif()
 
 include(cmake/FetchCPM.cmake)
-include(cmake/SubmoduleUpdate.cmake)
+# include(cmake/SubmoduleUpdate.cmake)
 include(cmake/UseCCache.cmake)
 include(cmake/ColouredOutput.cmake)
 include(cmake/OutputDir.cmake)
@@ -20,7 +20,7 @@ include_cpm()
 enable_coloured_diagnostics_if_available()
 use_ccache_program_if_exists()
 define_aggregate_output_artifact_directory()
-update_submodules_on_cmake_configure("dependencies")
+
 
 OPTION(VISION_ENABLE_SANITIZER_ADDRESS      "Enable AddressSanitizer"                       OFF)
 OPTION(VISION_ENABLE_SANITIZER_UNDEFINED    "Enable UndefinedBehaviorSanitizer"             OFF)
