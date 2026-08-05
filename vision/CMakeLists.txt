@@ -1,28 +1,36 @@
-# vision/CMakeLists.txt
-set(VISION_TEST_EXECUTABLE_NAME perception_test)
-
 project(vision
     VERSION 0.1.0
     DESCRIPTION "YOLO26 segmentation + metric depth perception library"
     LANGUAGES CXX
 )
 
-add_library(${PROJECT_NAME} STATIC
+
+set(VISION_TEST_EXECUTABLE_NAME perception_test)
+
+set(SOURCES
+    source/yolo_seg_engine.cpp
+    source/yolo_depth_engine.cpp
+    source/perception_fusion.cpp
+)
+
+set(HEADERS
     include/vision/coco_labels.hpp
     include/vision/perception_types.hpp
     include/vision/yolo_seg_engine.hpp
-    source/yolo_seg_engine.cpp
     include/vision/yolo_depth_engine.hpp
-    source/yolo_depth_engine.cpp
     include/vision/perception_fusion.hpp
-    source/perception_fusion.cpp
 )
+
+add_library(${PROJECT_NAME} STATIC)
 add_library(Perception::vision ALIAS ${PROJECT_NAME})
 
 target_include_directories(${PROJECT_NAME} PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${yolos-cpp_SOURCE_DIR}/include
 )
+
+target_sources(${PROJECT_NAME} PRIVATE ${SOURCES})
+target_sources(${PROJECT_NAME} PRIVATE ${HEADERS})
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 
