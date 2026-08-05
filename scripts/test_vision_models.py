@@ -4,12 +4,12 @@ import cv2
 import onnxruntime as ort
 
 models = [
-    "yolo26n-seg.onnx", 
-    "yolo26n-seg.int8.onnx", 
-    "yolo26n-seg.int4.onnx",
-    "yolo26n-depth.onnx", 
-    "yolo26n-depth.int8.onnx", 
-    "yolo26n-depth.int4.onnx"
+    "/root/models/vision/yolo26n-seg.onnx", 
+    "/root/models/vision/yolo26n-seg.int8.onnx", 
+    "/root/models/vision/yolo26n-seg.int4.onnx",
+    "/root/models/vision/yolo26n-depth.onnx", 
+    "/root/models/vision/yolo26n-depth.int8.onnx", 
+    "/root/models/vision/yolo26n-depth.int4.onnx"
 ]
 
 img_path = "sample.jpeg"
