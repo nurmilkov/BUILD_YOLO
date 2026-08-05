@@ -1,3 +1,5 @@
 onnx
-ultralytics
+onnx-ir
+onnxslim
 onnxruntime
+ultralytics
