@@ -1,4 +1,6 @@
 # vision/CMakeLists.txt
+set(VISION_TEST_EXECUTABLE_NAME perception_test)
+
 project(vision
     VERSION 0.1.0
     DESCRIPTION "YOLO26 segmentation + metric depth perception library"
@@ -37,9 +39,9 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 )
 
 if(VISION_BUILD_TESTS)
-    add_executable(perception_test test/perception_test.cpp)
-    target_link_libraries(perception_test PRIVATE Perception::vision)
-    set_target_properties(perception_test PROPERTIES
+    add_executable(${VISION_TEST_EXECUTABLE_NAME} test/perception_test.cpp)
+    target_link_libraries(${VISION_TEST_EXECUTABLE_NAME} PRIVATE Perception::vision)
+    set_target_properties(${VISION_TEST_EXECUTABLE_NAME} PROPERTIES
         BUILD_RPATH "${ORT_INSTALL_DIR}/lib"
     )
     configure_file(
