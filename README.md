@@ -144,6 +144,34 @@ Capped threads, 384x384 input, 20 iters each, mean/p95 ms:
   wired into groundstation, and only then decide whether the depth backbone needs replacing. Until
   then this stays branded as YOLO26 seg + depth — no rename pending an actual swap decision.
 
+### C++ results (the number that actually gates the plan) — 2026-08-06
+
+`vision/test/perception_test.cpp`, Release build, 640x640 (no resolution knob in this harness yet),
+`/root/models/vision`, dog.png test image (750x469 source). Correctness: 13 detections, first
+`person` conf 0.942, depth range [1.58, 11.77]m, fused snapshot valid.
+
+| model | variant | 1 thread | 2 threads | 4 threads |
+|---|---|---|---|---|
+| seg | fp32 | 259.2 / 286.7 | 166.3 / 192.5 | 114.7 / 126.5 |
+| seg | int8 | FAILED TO LOAD | FAILED TO LOAD | FAILED TO LOAD |
+| seg | int4 | 193.2 / 201.8 | 119.3 / 128.1 | 81.1 / 90.6 |
+| depth | fp32 | 655.1 / 691.5 | 364.9 / 425.6 | 162.2 / 194.4 |
+| depth | int8 | FAILED TO LOAD | FAILED TO LOAD | FAILED TO LOAD |
+| depth | int4 | 614.9 / 658.6 | 346.8 / 359.4 | 206.8 / 250.8 |
+
+- **int8 fails to load in the C++ engine** (both models) — Python `onnxruntime` loads and runs the
+  same files fine, just slow. Engine wrappers only expose `ok()`, no exception string surfaces.
+  Suspected cause: `quantize_dynamic`'s re-serialization drops the ONNX `metadata_props` the seg
+  engine reads for its no-labels-file class-name fallback. Not investigated further — int8 was
+  already the worst performer everywhere else, this just closes the door on it entirely.
+  Cross-validates against the Python 640 numbers above (e.g. depth int4 @ 4 threads: 206.8ms C++ vs
+  207.5ms Python) — same order of magnitude, same conclusion: depth is far over target regardless of
+  language/harness.
+- This harness has no resolution knob, so the 384x384 win that got seg under target in Python
+  (30.5ms) is **not yet validated in C++** — at 640 here, even int4 seg misses by 2.5x. Adding a
+  resolution parameter to `perception_test.cpp` mirroring `bench_vision_models.py`'s `RESOLUTION`
+  constant would close that gap.
+
 ## Provenance
 
 Forked from [nurmilkov/BUILD_YOLO](https://github.com/nurmilkov/BUILD_YOLO) (`yolodepth-update`
