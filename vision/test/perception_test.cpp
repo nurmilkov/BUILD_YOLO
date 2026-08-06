@@ -66,6 +66,7 @@ bool fileExists(const std::string& path) {
 
 } // namespace
 
+
 int main(int argc, char** argv) {
 	const std::string modelsDir = argc > 1 ? argv[1] : "/root/models/vision";
 	const std::string imagePath = argc > 2 ? argv[2] : "dog.jpg";
@@ -149,6 +150,52 @@ int main(int argc, char** argv) {
 			Latency     lat     = benchmark([&] { depth.estimate(frame); }, /*warmup=*/3, /*iters=*/20);
 			const char* verdict = lat.meanMs <= 25.0 ? "MEETS" : "MISSES";
 			std::printf("depth    %-8s %10d %10.2f %10.2f %10s (target ~25ms/40Hz)\n", variant.c_str(), threads, lat.meanMs, lat.p95Ms, verdict);
+		}
+	}
+
+
+	// --- Benchmark: static-shape 384/480 variants (real reduced compute canvas,
+	// unlike the dynamic-axis models above which YOLOs-CPP letterboxes to a
+	// hardcoded 640x640 target regardless of input frame size) ---
+	struct StaticModel {
+		std::string label;
+		std::string segPath;
+		std::string depthPath;
+	};
+	const std::vector<StaticModel> staticModels = {
+		{"384", modelsDir + "/yolo26n-seg-384.onnx", modelsDir + "/yolo26n-depth-384.onnx"},
+		{"480", modelsDir + "/yolo26n-seg-480.onnx", modelsDir + "/yolo26n-depth-480.onnx"},
+	};
+
+	for (const auto& sm : staticModels) {
+		if (!fileExists(sm.segPath)) {
+			std::printf("seg      static-%-3s  (model file missing, skipped: %s)\n", sm.label.c_str(), sm.segPath.c_str());
+		} else {
+			for (int threads : threadCounts) {
+				vision::YoloSegEngine seg(sm.segPath, threads);
+				if (!seg.ok()) {
+					std::printf("seg      static-%-3s %10d  (failed to load)\n", sm.label.c_str(), threads);
+					continue;
+				}
+				Latency     lat     = benchmark([&] { seg.segment(frame); }, /*warmup=*/3, /*iters=*/20);
+				const char* verdict = lat.meanMs <= 33.0 ? "MEETS" : "MISSES";
+				std::printf("seg      static-%-3s %10d %10.2f %10.2f %10s (target ~33ms/30Hz)\n", sm.label.c_str(), threads, lat.meanMs, lat.p95Ms, verdict);
+			}
+		}
+
+		if (!fileExists(sm.depthPath)) {
+			std::printf("depth    static-%-3s  (model file missing, skipped: %s)\n", sm.label.c_str(), sm.depthPath.c_str());
+			continue;
+		}
+		for (int threads : threadCounts) {
+			vision::YoloDepthEngine depth(sm.depthPath, threads);
+			if (!depth.ok()) {
+				std::printf("depth    static-%-3s %10d  (failed to load)\n", sm.label.c_str(), threads);
+				continue;
+			}
+			Latency     lat     = benchmark([&] { depth.estimate(frame); }, /*warmup=*/3, /*iters=*/20);
+			const char* verdict = lat.meanMs <= 25.0 ? "MEETS" : "MISSES";
+			std::printf("depth    static-%-3s %10d %10.2f %10.2f %10s (target ~25ms/40Hz)\n", sm.label.c_str(), threads, lat.meanMs, lat.p95Ms, verdict);
 		}
 	}
 

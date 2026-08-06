@@ -172,6 +172,49 @@ Capped threads, 384x384 input, 20 iters each, mean/p95 ms:
   resolution parameter to `perception_test.cpp` mirroring `bench_vision_models.py`'s `RESOLUTION`
   constant would close that gap.
 
+### Static-shape C++ results — the real answer — 2026-08-06
+
+Root cause found: YOLOs-CPP's letterbox target (`inputShape_`) is read from the model's declared
+input shape at session load. Our dynamic-axis exports report `-1` for height/width, so
+`session_base.hpp` falls back to a **hardcoded 640x640**, silently ignoring whatever size frame is
+actually passed to `segment()`/`estimate()` — every dynamic-axis benchmark result above, including
+the "640x640" ones, was already running at that fixed canvas regardless of quantization or thread
+count. Fixed by exporting genuinely static-shape ONNX variants (`export_vision_models.py`,
+`ultralytics.YOLO.export(dynamic=False, imgsz=...)`) at 384 and 480 — no vendored-code patch needed,
+YOLOs-CPP reads the real declared shape when it isn't `-1`.
+
+`vision/test/perception_test.cpp`, Release build, 4 threads, dog.png (750x469), mean ms:
+
+| model | dynamic (640 fallback) | static-480 | static-384 | target |
+|---|---|---|---|---|
+| seg | 107.9 | 97.7 | **69.6** | 33 |
+| depth | 201.4 | 172.6 | **116.2** | 25 |
+
+- **The letterbox-fallback bug was real and cost real performance**: static-384 is ~35% (seg) to 42%
+  (depth) faster than the dynamic-axis models at any thread/quant setting tested. int4 quantization
+  never beat this — resolution was the actual lever, not weight precision.
+- **Still misses target even fixed**: seg misses 30Hz by 2.1x, depth misses 40Hz by 4.6x, both at
+  best case (384, 4 threads). Quantization and letterbox-target were both real but secondary
+  problems; the primary one is model compute cost on this CPU.
+- **Pipeline overhead is roughly 2x raw inference**: static-384 C++ end-to-end (69.6ms, seg) is
+  over 2x Python's raw `session.run()` number at the same nominal resolution (30.5ms, from the
+  earlier Python bench). Not a bug - the C++ number includes letterbox blob-fill, NMS, and mask
+  crop/resize every call; the Python number is pure inference, timed after preprocessing. This is
+  the number that matters for deployment, and it says post-processing is a comparable cost to
+  inference itself - worth profiling before assuming a smaller/faster model alone fixes it.
+- **int8 still fails to load in the C++ engine** at every resolution (unrelated to shape - same
+  metadata-loss suspicion as the dynamic-axis int8 failure). Confirmed dead end for this hardware,
+  not investigated further.
+
+### Where this leaves depth vs seg
+
+- **seg**: 2.1x over target on raw CPU compute. Believable path to real-time via further resolution
+  reduction, model pruning, or accepting a lower rate than 30Hz - not requiring a different backbone.
+- **depth**: 4.6x over target even in the best config found. Resolution and quantization both helped
+  but neither closes a 4.6x gap. This is the one where "will need to find a replacement" (per the
+  original conditional) is now the more likely outcome rather than a tuning problem - pending the
+  real-world groundstation integration test before committing to that call.
+
 ## Provenance
 
 Forked from [nurmilkov/BUILD_YOLO](https://github.com/nurmilkov/BUILD_YOLO) (`yolodepth-update`
