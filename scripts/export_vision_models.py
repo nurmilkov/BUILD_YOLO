@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """Export + quantize YOLO26 seg + depth models for the vision perception library.
 
-Produces, under /root/models/vision/:
-  yolo26n-seg.onnx    yolo26n-seg.int8.onnx    yolo26n-seg.int4.onnx
-  yolo26n-depth.onnx  yolo26n-depth.int8.onnx  yolo26n-depth.int4.onnx
+Produces, under ./ (see OUT_DIR):
+  yolo26n-seg.onnx        yolo26n-seg.int8.onnx        yolo26n-seg.int4.onnx
+  yolo26n-depth.onnx      yolo26n-depth.int8.onnx      yolo26n-depth.int4.onnx
+  yolo26n-seg-384.onnx    yolo26n-seg-480.onnx     (static input shape, fp32 only)
+  yolo26n-depth-384.onnx  yolo26n-depth-480.onnx   (static input shape, fp32 only)
+
+The dynamic-axis .onnx above lets YOLOs-CPP's letterbox pick its target size from the
+model's declared input shape - but for dynamic axes it falls back to a hardcoded 640x640
+(see vendored session_base.hpp), so testing a smaller compute canvas in C++ requires a
+model that actually declares that smaller shape. The static exports below do that.
 
 Requires: ultralytics, onnx, onnxruntime (see scripts/README.md for install command).
 """
@@ -18,6 +25,7 @@ OUT_DIR = Path(".")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 MODELS = ["yolo26n-seg", "yolo26n-depth"]
+STATIC_RESOLUTIONS = [384, 480]
 
 for name in MODELS:
     print(f"[export] {name}.pt -> {name}.onnx (dynamic axes)")
@@ -45,5 +53,11 @@ for name in MODELS:
     quantizer.model.save_model_to_file(
         str(OUT_DIR / f"{name}.int4.onnx"), use_external_data_format=False
     )
+
+    for resolution in STATIC_RESOLUTIONS:
+        print(f"[export] {name}.pt -> {name}-{resolution}.onnx (static {resolution}x{resolution})")
+        static_exported_path = weights.export(format="onnx", dynamic=False, imgsz=resolution)
+        static_path = OUT_DIR / f"{name}-{resolution}.onnx"
+        Path(static_exported_path).replace(static_path)
 
 print(f"Done. Models under {OUT_DIR}")
