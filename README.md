@@ -81,7 +81,8 @@ git — regenerate rather than commit).
 Two harnesses, same sweep (`fp32`/`int8`/`int4` x `1`/`2`/`4` threads), so the cheap one can steer
 before paying for a full C++ build:
 
-- `scripts/bench_vision_models.py` — Python/onnxruntime, also sweeps input resolution (`640`/`384`)
+- `scripts/bench_vision_models.py` — Python/onnxruntime, single `RESOLUTION` constant (edit + re-run
+  to compare input sizes)
 - `vision/test/perception_test.cpp` — same sweep against the actual C++ inference path (this is the
   number that gates the plan, not the Python one)
 
@@ -112,24 +113,36 @@ budget), 20 iters each, mean/p95 ms:
 | depth | int8 | 1996.5 / 2008.7 | 1058.2 / 1069.4 | 575.6 / 585.3 |
 | depth | int4 | 728.5 / 740.7 | 387.5 / 393.5 | 207.5 / 218.5 |
 
-384x384 resolution sweep: pending re-run, see `scripts/bench_vision_models.py` for latest.
+Capped threads, 384x384 input, 20 iters each, mean/p95 ms:
+
+| model | variant | 1 thread | 2 threads | 4 threads |
+|---|---|---|---|---|
+| seg | fp32 | 94.3 / 97.6 | 53.4 / 55.4 | **30.5 / 31.2 — MEETS** |
+| seg | int8 | 270.2 / 277.2 | 161.3 / 163.5 | 102.7 / 109.7 |
+| seg | int4 | 95.1 / 98.0 | 53.0 / 54.6 | **30.1 / 30.6 — MEETS** |
+| depth | fp32 | 259.9 / 268.6 | 139.1 / 146.3 | 74.2 / 75.5 |
+| depth | int8 | 706.4 / 721.8 | 383.9 / 391.6 | 213.5 / 222.4 |
+| depth | int4 | 259.8 / 268.2 | 139.8 / 145.7 | 75.5 / 80.0 |
 
 ### Findings
 
 - **int8 dynamic quantization is consistently slower than fp32** on this CPU, both models, every
-  thread count. This CPU has no AVX512-VNNI, so ONNX Runtime's dynamic-quant path pays for
-  `DynamicQuantizeLinear`/`DequantizeLinear` around every MatMul without the fused `u8s8` kernel that
-  would offset it. Don't ship the int8 variant on non-VNNI hardware.
+  thread count, every resolution tested. This CPU has no AVX512-VNNI, so ONNX Runtime's dynamic-quant
+  path pays for `DynamicQuantizeLinear`/`DequantizeLinear` around every MatMul without the fused
+  `u8s8` kernel that would offset it. Don't ship the int8 variant on non-VNNI hardware.
 - **int4 (`MatMulNBitsQuantizer`) roughly matches fp32**, no meaningful win either. Both models are
   compute-bound on the conv backbone, not memory-bound, so weight quantization alone doesn't move
   the needle the way it does on transformer matmul-heavy models.
-- **depth misses its 40Hz target by 6-8x in every tested config** (any variant, any thread count, at
-  640 resolution). seg misses 30Hz by ~2.5x at best (4 threads, fp32 or int4).
-- Next step: re-run at 384x384. If it still doesn't clear target, the seg/depth backbone itself needs
-  replacing — the wrapper API (`vision::YoloSegEngine`/`YoloDepthEngine`/`vision::fuse`) was built
-  model-agnostic enough that swapping the underlying ONNX model shouldn't require touching
-  `PerceptionSnapshot` consumers. We'll still integrate the current YOLO26 code into groundstation
-  and check real-world performance there before deciding whether to swap.
+- **seg clears its 30Hz target at 384x384 + 4 threads** — 30.5ms (fp32) / 30.1ms (int4), both just
+  under the 33ms bar. This is the recommended seg deployment config (fp32 is simplest; int4 buys
+  nothing extra here, same file size as fp32 for this model).
+- **depth still misses its 40Hz target by ~3x at 384x384 + 4 threads** (74-76ms vs 25ms target, any
+  variant). Dropping resolution helped (was 6-8x over at 640) but not enough — depth is the real
+  bottleneck, not a quantization or input-size problem at this point.
+- Decision: integrate as-is. depth will run well under 40Hz for now — decouple it onto its own
+  slower loop rather than block the seg loop on it. Ship this, observe real-world performance once
+  wired into groundstation, and only then decide whether the depth backbone needs replacing. Until
+  then this stays branded as YOLO26 seg + depth — no rename pending an actual swap decision.
 
 ## Provenance
 
