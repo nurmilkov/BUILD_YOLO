@@ -1,13 +1,12 @@
 // vision/test/perception_test.cpp
 /*
     Correctness + latency/thread benchmark for the vision/ perception library.
-    Build:
-        cd /root/build_yolo
-        cmake -S . -B build -DVISION_BUILD_TESTS=ON
-        cmake --build build -j
-        ./build/vision/perception_test /root/models/vision
-    (test image is copied to the same directory as the binary by CMake — no arg needed
-    unless you want a different image as argv[2])
+    Run: ./build.sh <build_type> <link_type> test   (or: cmake --build <dir> --target
+    run_perception_test). Both invoke the run_perception_test CMake target
+    (vision/CMakeLists.txt), which passes VISION_TEST_MODELS_DIR and scripts/dog.png as
+    explicit absolute argv[1]/argv[2] -- the binary's own argc<=1/argc<=2 defaults below
+    ("/root/models/vision", "dog.jpg" relative to CWD) only apply if you invoke the binary
+    directly instead of through that target.
 */
 #include "vision/coco_labels.hpp"
 #include "vision/perception_fusion.hpp"
@@ -28,6 +27,9 @@
 #include <vector>
 
 namespace {
+
+constexpr uint32_t kDefaultBenchIterations  = 100;
+constexpr uint32_t kDefaultWarmupIterations = 20;
 
 struct Latency {
 	double meanMs{0.0};
@@ -130,7 +132,7 @@ int main(int argc, char** argv) {
 					std::printf("seg      %-8s %10d  (failed to load)\n", variant.c_str(), threads);
 					continue;
 				}
-				Latency     lat     = benchmark([&] { seg.segment(frame); }, /*warmup=*/3, /*iters=*/20);
+				Latency     lat     = benchmark([&] { seg.segment(frame); }, kDefaultWarmupIterations, kDefaultBenchIterations);
 				const char* verdict = lat.meanMs <= 33.0 ? "MEETS" : "MISSES";
 				std::printf("seg      %-8s %10d %10.2f %10.2f %10s (target ~33ms/30Hz)\n", variant.c_str(), threads, lat.meanMs, lat.p95Ms, verdict);
 			}
@@ -147,7 +149,7 @@ int main(int argc, char** argv) {
 				std::printf("depth    %-8s %10d  (failed to load)\n", variant.c_str(), threads);
 				continue;
 			}
-			Latency     lat     = benchmark([&] { depth.estimate(frame); }, /*warmup=*/3, /*iters=*/20);
+			Latency     lat     = benchmark([&] { depth.estimate(frame); }, kDefaultWarmupIterations, kDefaultBenchIterations);
 			const char* verdict = lat.meanMs <= 25.0 ? "MEETS" : "MISSES";
 			std::printf("depth    %-8s %10d %10.2f %10.2f %10s (target ~25ms/40Hz)\n", variant.c_str(), threads, lat.meanMs, lat.p95Ms, verdict);
 		}
@@ -177,7 +179,7 @@ int main(int argc, char** argv) {
 					std::printf("seg      static-%-3s %10d  (failed to load)\n", sm.label.c_str(), threads);
 					continue;
 				}
-				Latency     lat     = benchmark([&] { seg.segment(frame); }, /*warmup=*/3, /*iters=*/20);
+				Latency     lat     = benchmark([&] { seg.segment(frame); }, kDefaultWarmupIterations, kDefaultBenchIterations);
 				const char* verdict = lat.meanMs <= 33.0 ? "MEETS" : "MISSES";
 				std::printf("seg      static-%-3s %10d %10.2f %10.2f %10s (target ~33ms/30Hz)\n", sm.label.c_str(), threads, lat.meanMs, lat.p95Ms, verdict);
 			}
@@ -193,7 +195,7 @@ int main(int argc, char** argv) {
 				std::printf("depth    static-%-3s %10d  (failed to load)\n", sm.label.c_str(), threads);
 				continue;
 			}
-			Latency     lat     = benchmark([&] { depth.estimate(frame); }, /*warmup=*/3, /*iters=*/20);
+			Latency     lat     = benchmark([&] { depth.estimate(frame); }, kDefaultWarmupIterations, kDefaultBenchIterations);
 			const char* verdict = lat.meanMs <= 25.0 ? "MEETS" : "MISSES";
 			std::printf("depth    static-%-3s %10d %10.2f %10.2f %10s (target ~25ms/40Hz)\n", sm.label.c_str(), threads, lat.meanMs, lat.p95Ms, verdict);
 		}

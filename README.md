@@ -55,7 +55,8 @@ in the public API throws.
 ```bash
 ./build.sh release static configure
 ./build.sh release static build
-./build.sh release static test     # runs ./vision/perception_test against /root/models/vision
+./test.sh                          # runs perception_test: correctness + fp32/int8/int4 bench
+./test.sh /custom/models/dir custom.png   # override models dir / test image
 ```
 
 ## Model export
@@ -87,6 +88,13 @@ before paying for a full C++ build:
   number that gates the plan, not the Python one)
 
 Targets: seg ≤ 33ms (30Hz), depth ≤ 25ms (40Hz).
+
+**Gap, not yet fixed:** `perception_test` only asserts correctness and times latency -- it never
+saves a run's actual output (segmentation mask overlay, depth map) anywhere. Latency numbers say
+nothing about whether the masks/depth are *accurate*, only that they're fast/slow and didn't
+crash. Each run should dump its output (e.g. `./out/<model>_<variant>_seg.png`,
+`..._depth.png`) next to the binary so seg/depth quality can be eyeballed per config, not just
+asserted non-empty.
 
 ### Results — 2026-08-05, Python/CPU, 16-core dev container, 640x640 input
 
@@ -214,6 +222,39 @@ YOLOs-CPP reads the real declared shape when it isn't `-1`.
   but neither closes a 4.6x gap. This is the one where "will need to find a replacement" (per the
   original conditional) is now the more likely outcome rather than a tuning problem - pending the
   real-world groundstation integration test before committing to that call.
+- 2026-08-07 rerun of this exact config found materially different numbers -- see the dated section
+  below. Precise multiple of overhead is still approximate, can't expect much from 100 runs & 20 warmups.
+- **Running the test/benchmark:** `./test.sh [models_dir] [image_path]` (repo root) -- finds the
+  most recently built `perception_test` under `build/`, defaults to `/root/models/vision` and
+  `scripts/dog.png`. Replaces the old `build.sh ... test` action and a since-removed CMake
+  `run_perception_test` target, neither of which located the binary or its onnxruntime shared libs
+  correctly (see the 2026-08-07 section below for the actual root cause -- it wasn't just missing
+  args, `CMAKE_BUILD_WITH_INSTALL_RPATH` silently made the old per-target `BUILD_RPATH` a no-op).
+
+### Results — 2026-08-07, C++, static-384, 4 threads (rerun / variance check)
+
+Re-ran the identical static-384 C++ config from the 2026-08-06 section above (same
+`yolo26n-{seg,depth}-384.onnx`, same `dog.png`, Release build, `/root/BUILD_YOLO`) before other work
+(groundstation's `ROADMAP.md`) came to depend on a specific number. Mean / p95 ms:
+
+| model | 1 thread | 2 threads | 4 threads | target |
+|---|---|---|---|---|
+| seg | 109.1 / 112.5 | 68.4 / 71.5 | **49.6 / 63.2** | 33 |
+| depth | 271.2 / 284.1 | 146.2 / 151.9 | **86.7 / 93.4** | 25 |
+
+int8 still **fails to load** for both models, every thread count -- consistent with the 2026-08-06
+finding (metadata-loss suspicion, unresolved).
+
+**Open discrepancy, not yet explained:** this rerun's 4-thread numbers (seg 49.6ms, depth 86.7ms)
+are noticeably *faster* than the 2026-08-06 static-384 entry above (seg 69.6ms, depth 116.2ms) for
+what should be the identical config -- same model files, same resolution, same thread cap, same test
+image. No code changed between the two runs. Candidate explanations, none confirmed: dev-container
+CPU contention/thermal state differing between sessions, a stale vs. fresh rebuild picking up a
+different ORT session-option default, or plain run-to-run variance larger than assumed on shared
+hardware. **Don't treat either number as precise to better than ~30%** until a controlled
+back-to-back re-run (same session, alternating configs, several repeats) pins this down. The
+qualitative conclusion (both models miss target, seg by roughly 1.5-2.1x, depth by roughly 3.5-4.6x)
+holds under every measurement taken so far regardless of this variance.
 
 ## Provenance
 

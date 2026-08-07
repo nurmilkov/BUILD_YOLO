@@ -42,19 +42,17 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     opencv_imgcodecs
 )
 
-set_target_properties(${PROJECT_NAME} PROPERTIES
-    BUILD_RPATH "${ORT_INSTALL_DIR}/lib"
-)
-
 if(VISION_BUILD_TESTS)
     add_executable(${VISION_TEST_EXECUTABLE_NAME} test/perception_test.cpp)
     target_link_libraries(${VISION_TEST_EXECUTABLE_NAME} PRIVATE Perception::vision)
-    set_target_properties(${VISION_TEST_EXECUTABLE_NAME} PROPERTIES
-        BUILD_RPATH "${ORT_INSTALL_DIR}/lib"
-    )
-    configure_file(
-        "${yolos-cpp_SOURCE_DIR}/data/dog.jpg"
-        "${CMAKE_CURRENT_BINARY_DIR}/dog.jpg"
-        COPYONLY
+    # Copy every onnxruntime .so* next to the binary -- the loader needs the exact SONAME
+    # (e.g. libonnxruntime.so.1), and $ORIGIN (cmake/OutputDir.cmake) only resolves libs that
+    # are actually present alongside the executable. Run via ./test.sh (repo root).
+    file(GLOB VISION_ORT_SHARED_LIBS "${ORT_INSTALL_DIR}/lib/*.so*")
+    add_custom_command(TARGET ${VISION_TEST_EXECUTABLE_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${VISION_ORT_SHARED_LIBS}
+            "$<TARGET_FILE_DIR:${VISION_TEST_EXECUTABLE_NAME}>"
+        COMMENT "Copying onnxruntime shared libs next to ${VISION_TEST_EXECUTABLE_NAME}"
     )
 endif()
