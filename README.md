@@ -61,29 +61,39 @@ in the public API throws.
 
 ## Model export
 
-`scripts/export_vision_models.py` exports `yolo26n-seg`/`yolo26n-depth` from ultralytics `.pt`
-checkpoints to ONNX (dynamic `batch`/`height`/`width` axes), then produces two quantized variants:
+`scripts/export_yolo26_onnx.py` exports `yolo26n-seg`/`yolo26n-depth` from ultralytics `.pt`
+checkpoints to ONNX (dynamic `batch`/`height`/`width` axes), then produces two quantized variants
+and two static-shape variants:
 
 - **int8** — `quant_pre_process` (symbolic shape inference) then `quantize_dynamic` (`QInt8`)
 - **int4** — `MatMulNBitsQuantizer` (`bits=4`, `block_size=32`, symmetric) on the preprocessed graph
+- **static 384 / 480** — `YOLO.export(dynamic=False, imgsz=...)`, fp32 only, so YOLOs-CPP's letterbox
+  reads a real declared shape instead of falling back to 640 (see the 2026-08-06 section below)
 
 ```bash
 cd scripts
 ./venv.sh                    # or venv.ps1 on Windows
 pip install -r requirements.txt
-python export_vision_models.py
+python export_yolo26_onnx.py
 ```
 
-Output: `/root/models/vision/{yolo26n-seg,yolo26n-depth}[.int8|.int4].onnx` (host path, kept out of
-git — regenerate rather than commit).
+Ten files per run: `{yolo26n-seg,yolo26n-depth}` × `{.onnx, .int8.onnx, .int4.onnx, -384.onnx,
+-480.onnx}`, plus a `-prep.onnx` quantization intermediate each. Host path, kept out of git —
+regenerate rather than commit.
+
+Ordering matters and is load-bearing: ultralytics always writes to `<stem>.onnx` beside the `.pt`
+regardless of `imgsz`, so the static exports must run *before* the dynamic one or they overwrite it
+and rename it away, leaving no fp32 model at all. The script asserts `<stem>.onnx` exists at the end
+of each model's pass to keep that from regressing silently.
 
 ## Benchmarks
 
 Two harnesses, same sweep (`fp32`/`int8`/`int4` x `1`/`2`/`4` threads), so the cheap one can steer
 before paying for a full C++ build:
 
-- `scripts/bench_vision_models.py` — Python/onnxruntime, single `RESOLUTION` constant (edit + re-run
-  to compare input sizes)
+- `scripts/bench_yolo26_onnx.py` — Python/onnxruntime, covers all five variants per model; static
+  exports are fed at their own declared shape, dynamic ones at the `RESOLUTION` constant (edit +
+  re-run to compare input sizes). Takes optional `--models-dir` / `--image`.
 - `vision/test/perception_test.cpp` — same sweep against the actual C++ inference path (this is the
   number that gates the plan, not the Python one)
 
@@ -177,7 +187,7 @@ Capped threads, 384x384 input, 20 iters each, mean/p95 ms:
   language/harness.
 - This harness has no resolution knob, so the 384x384 win that got seg under target in Python
   (30.5ms) is **not yet validated in C++** — at 640 here, even int4 seg misses by 2.5x. Adding a
-  resolution parameter to `perception_test.cpp` mirroring `bench_vision_models.py`'s `RESOLUTION`
+  resolution parameter to `perception_test.cpp` mirroring `bench_yolo26_onnx.py`'s `RESOLUTION`
   constant would close that gap.
 
 ### Static-shape C++ results — the real answer — 2026-08-06
@@ -187,7 +197,7 @@ input shape at session load. Our dynamic-axis exports report `-1` for height/wid
 `session_base.hpp` falls back to a **hardcoded 640x640**, silently ignoring whatever size frame is
 actually passed to `segment()`/`estimate()` — every dynamic-axis benchmark result above, including
 the "640x640" ones, was already running at that fixed canvas regardless of quantization or thread
-count. Fixed by exporting genuinely static-shape ONNX variants (`export_vision_models.py`,
+count. Fixed by exporting genuinely static-shape ONNX variants (`export_yolo26_onnx.py`,
 `ultralytics.YOLO.export(dynamic=False, imgsz=...)`) at 384 and 480 — no vendored-code patch needed,
 YOLOs-CPP reads the real declared shape when it isn't `-1`.
 
@@ -255,6 +265,59 @@ hardware. **Don't treat either number as precise to better than ~30%** until a c
 back-to-back re-run (same session, alternating configs, several repeats) pins this down. The
 qualitative conclusion (both models miss target, seg by roughly 1.5-2.1x, depth by roughly 3.5-4.6x)
 holds under every measurement taken so far regardless of this variance.
+
+### Results — 2026-08-09, Python/CPU, i7-8750H (6C/12T), 32 GiB — first run on real hardware
+
+Everything above was measured in a shared 16-core dev container. This is the first sweep on
+target-class hardware: an i7-8750H laptop, `sample.jpeg`, 20 iters after 3 warmup, mean / p95 ms.
+It is also the first Python run to cover the static-shape exports — until now those had only ever
+been measured through the C++ harness, and the fp32 dynamic model could not be measured at all
+(the exporter was destroying it every run; see the Model export section).
+
+| model | variant | input | 1 thread | 2 threads | 4 threads |
+|---|---|---|---|---|---|
+| seg | fp32 | 384 | 41.19 / 41.45 | **24.14 / 24.81 — MEETS** | **15.99 / 19.59 — MEETS** |
+| seg | int8 | 384 | 231.57 / 247.80 | 131.70 / 132.87 | 81.31 / 82.31 |
+| seg | int4 | 384 | 45.05 / 45.40 | **26.48 / 27.07 — MEETS** | **16.88 / 20.28 — MEETS** |
+| seg | fp32-384 | 384 | 51.26 / 59.01 | **27.90 / 29.42 — MEETS** | **17.00 / 17.34 — MEETS** |
+| seg | fp32-480 | 480 | 76.76 / 77.81 | 44.28 / 51.40 | **28.35 / 34.88 — MEETS** |
+| depth | fp32 | 384 | 149.22 / 153.77 | 77.28 / 80.34 | 44.97 / 50.39 |
+| depth | int8 | 384 | 702.69 / 746.10 | 363.38 / 372.96 | 212.24 / 220.06 |
+| depth | int4 | 384 | 148.93 / 149.37 | 78.30 / 79.05 | 43.19 / 48.88 |
+| depth | fp32-384 | 384 | 160.84 / 166.95 | 84.31 / 84.46 | 45.63 / 46.53 |
+| depth | fp32-480 | 480 | 246.53 / 253.88 | 129.15 / 137.53 | 70.43 / 71.41 |
+
+- **seg is comfortably deployable on this hardware, not marginal.** 15.99ms at 4 threads is ~2x
+  headroom under the 33ms bar, where the dev-container run had it scraping through at 30.5ms. It
+  also clears the target at *2* threads (24.14ms), which the container never managed. Even 480
+  clears it at 4 threads (28.35ms). The earlier "just barely meets" verdict was a property of the
+  shared container, not of the model.
+- **depth still misses 40Hz, by ~1.7x** (43.19ms best, int4 @ 4 threads). This is the closest it has
+  ever come — the container was 3x over at the same nominal config — but the gap is not a tuning
+  gap. Threads and quantization are exhausted; nothing left short of a smaller input or a different
+  backbone. The replacement question from the 2026-08-06 section stays open, now better quantified.
+- **int8 is not slow, it is broken as a performance choice**: 5-6x *slower* than fp32 (seg 81-232ms,
+  depth 212-703ms). Same direction as every prior run, and the same story as the C++ load failures
+  in 04fd474. Nothing here changes the "don't ship int8" call; this hardware has no VNNI either.
+- **int4 does nothing at all on these models — new mechanism, not just a null result.** Latency is
+  identical to fp32 within noise (depth 148.93 vs 149.22 at 1 thread), and the emitted file is 19
+  bytes *larger* than the `-prep` graph it was built from. `MatMulNBitsQuantizer` found no `MatMul`
+  nodes to quantize: these graphs are Conv-dominated. Earlier runs recorded int4 ≈ fp32 and guessed
+  at compute-bound behaviour; the file size says the quantizer simply never fired. The int4 export
+  step can be dropped.
+- **Declaring a static input shape is free.** fp32-384 tracks the dynamic model closely (17.00 vs
+  15.99ms at 4 threads); the small 1-thread gap (51.26 vs 41.19) does not survive threading. Static
+  exports exist to stop the letterbox falling back to 640 (2026-08-06 section), and they cost
+  nothing to keep.
+- 480 costs ~1.7x over 384, slightly worse than the 1.56x pixel ratio.
+
+Not comparable to the C++ numbers above: this is raw `session.run()`, no letterbox, NMS, or mask
+resize. The 2026-08-06 finding that C++ end-to-end runs ~2x raw inference still applies, so read
+seg's 16ms here as roughly 30-35ms of real pipeline — near the bar, not twice under it. A C++ rerun
+on this hardware is the number that actually gates the plan and has not been taken yet.
+
+Model artifacts now live in `/root/groundstation/models`; the scripts still default `MODELS_DIR` to
+`/root/models/vision`, so pass `--models-dir` to reproduce the table above.
 
 ## Provenance
 

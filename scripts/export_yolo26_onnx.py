@@ -28,9 +28,21 @@ MODELS = ["yolo26n-seg", "yolo26n-depth"]
 STATIC_RESOLUTIONS = [384, 480]
 
 for name in MODELS:
+    # Static exports run FIRST. ultralytics always writes its ONNX to <stem>.onnx beside
+    # the .pt regardless of imgsz, so when OUT_DIR is "." each static export lands on the
+    # same path as the dynamic fp32 model. Exporting statics afterwards would overwrite
+    # the dynamic fp32 file and then rename it away to <stem>-<res>.onnx, leaving no fp32
+    # model on disk at all. Doing them first means the dynamic export writes last and stays.
+    for resolution in STATIC_RESOLUTIONS:
+        print(f"[export] {name}.pt -> {name}-{resolution}.onnx (static {resolution}x{resolution})")
+        static_exported_path = YOLO(f"{name}.pt").export(
+            format="onnx", dynamic=False, imgsz=resolution
+        )
+        static_path = OUT_DIR / f"{name}-{resolution}.onnx"
+        Path(static_exported_path).replace(static_path)
+
     print(f"[export] {name}.pt -> {name}.onnx (dynamic axes)")
-    weights = YOLO(f"{name}.pt")
-    exported_path = weights.export(format="onnx", dynamic=True)
+    exported_path = YOLO(f"{name}.pt").export(format="onnx", dynamic=True)
     fp32_path = OUT_DIR / f"{name}.onnx"
     Path(exported_path).replace(fp32_path)
 
@@ -54,10 +66,7 @@ for name in MODELS:
         str(OUT_DIR / f"{name}.int4.onnx"), use_external_data_format=False
     )
 
-    for resolution in STATIC_RESOLUTIONS:
-        print(f"[export] {name}.pt -> {name}-{resolution}.onnx (static {resolution}x{resolution})")
-        static_exported_path = weights.export(format="onnx", dynamic=False, imgsz=resolution)
-        static_path = OUT_DIR / f"{name}-{resolution}.onnx"
-        Path(static_exported_path).replace(static_path)
+    if not fp32_path.exists():
+        raise RuntimeError(f"{fp32_path} missing after export - an export clobbered it")
 
 print(f"Done. Models under {OUT_DIR}")
