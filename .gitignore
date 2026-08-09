@@ -1,48 +1,40 @@
-﻿# CMake / Visual Studio
-build/
-out/
+# Build output
+build/*
+build
+
+# Python Venv Files
+venv
+*/venv
+
+scripts/venv/*
+scripts/venv
+
+
+# Makefiles
+Makefile
+
+# Ninja Build Files
+.ninja_deps
+.ninja_log
+*.ninja
+
+# Visual Studio Code files
+# .vscode/launch.json
+# .vscode/settings.json
+
+# clangd Compilation Database
+.vscode/compile_commands
+.cache
+
+# Visual Studio files
 .vs/
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
+*.sln
 *.vcxproj
 *.vcxproj.filters
-*.sln
+*.vcxproj.user
 
-# Python model-export environment
-.venv/
-__pycache__/
-*.pyc
 
-# Temporary model-export files
-*.pt
+# misc
+imgui.ini
 
-# IDE files
-.vscode/
-.idea/
 
-# Windows
-Thumbs.db
-Desktop.ini
-
-# Generated outputs
-results/depth_cpp.png
-results/depth_test/
-results/segmentation_benchmark.jpg
-
-# Experimental YOLO model
-models/yolo11n-seg-1280x736.onnx
-
-# Hugging Face download metadata and unused depth variants
-models/depth_anything_v2_small/.cache/
-models/depth_anything_v2_small/.gitattributes
-models/depth_anything_v2_small/quantize_config.json
-models/depth_anything_v2_small/onnx/model.onnx
-models/depth_anything_v2_small/onnx/model_bnb4.onnx
-models/depth_anything_v2_small/onnx/model_fp16.onnx
-models/depth_anything_v2_small/onnx/model_q4.onnx
-models/depth_anything_v2_small/onnx/model_q4f16.onnx
-models/depth_anything_v2_small/onnx/model_quantized.onnx
-models/depth_anything_v2_small/onnx/model_uint8.onnx
-
-results/vision_pipeline_output.jpg

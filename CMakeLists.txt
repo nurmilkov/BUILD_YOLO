@@ -1,115 +1,54 @@
-cmake_minimum_required(VERSION 3.20)
-project(vision_onnx_starter LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.16)
+project(vision_workspace C CXX)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-if(NOT DEFINED ONNXRUNTIME_ROOT)
-    message(FATAL_ERROR
-        "ONNXRUNTIME_ROOT is not set. Example: "
-        "-DONNXRUNTIME_ROOT=D:/Libraries/onnxruntime-win-x64-1.xx.x")
+if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+    set(VISION_IS_TOP_LEVEL ON)
+else()
+    set(VISION_IS_TOP_LEVEL OFF)
 endif()
+
+include(cmake/FetchCPM.cmake)
+# include(cmake/SubmoduleUpdate.cmake)
+include(cmake/UseCCache.cmake)
+include(cmake/ColouredOutput.cmake)
+include(cmake/OutputDir.cmake)
+include(cmake/WorkspaceOptions.cmake)
+include(cmake/BuildDiagnostics.cmake)
+include(cmake/FetchYOLOsCPP.cmake)
+include_cpm()
+
+enable_coloured_diagnostics_if_available()
+use_ccache_program_if_exists()
+define_aggregate_output_artifact_directory()
+
+
+OPTION(VISION_ENABLE_SANITIZER_ADDRESS      "Enable AddressSanitizer"                       OFF)
+OPTION(VISION_ENABLE_SANITIZER_UNDEFINED    "Enable UndefinedBehaviorSanitizer"             OFF)
+OPTION(VISION_ENABLE_SANITIZER_MEMORY       "Enable MemorySanitizer"                        OFF)
+OPTION(VISION_ENABLE_LINK_TIME_OPTIMIZATION "Enable Link-Time/Interprocedural Optimization" OFF)
+OPTION(VISION_BUILD_LIBRARY                 "Build the vision perception library"           ON)
+OPTION(VISION_BUILD_TESTS                   "Testing correct functionality of the project"  ${VISION_IS_TOP_LEVEL})
+OPTION(VISION_BUILD_BENCHMARKS              "Testing performance/accuracy metrics"          ${VISION_IS_TOP_LEVEL})
+
+if(VISION_ENABLE_SANITIZER_ADDRESS AND VISION_ENABLE_SANITIZER_MEMORY)
+    message(FATAL_ERROR "ASan and MSan are mutually exclusive.")
+endif()
+
+declare_optional_interface_library_different_sanitizers()
+declare_optional_interface_library_lto()
+declare_optional_interface_default_project_configuration()
 
 find_package(OpenCV REQUIRED)
 
-find_path(
-    ONNXRUNTIME_INCLUDE_DIR
-    NAMES onnxruntime_cxx_api.h
-    PATHS "${ONNXRUNTIME_ROOT}/include"
-    NO_DEFAULT_PATH
-    REQUIRED
+define_library_fetch_of_yolos_cpp()
+
+safe_cpm_add_package(
+    NAME           util2
+    GIT_REPOSITORY https://github.com/inonitz/util2.git
+    GIT_TAG        main
+    GIT_SHALLOW    TRUE
 )
 
-find_library(
-    ONNXRUNTIME_LIBRARY
-    NAMES onnxruntime
-    PATHS "${ONNXRUNTIME_ROOT}/lib"
-    NO_DEFAULT_PATH
-    REQUIRED
-)
-
-add_executable(vision_test src/main.cpp)
-
-target_include_directories(
-    vision_test
-    PRIVATE "${ONNXRUNTIME_INCLUDE_DIR}"
-)
-
-target_link_libraries(
-    vision_test
-    PRIVATE
-        ${OpenCV_LIBS}
-        "${ONNXRUNTIME_LIBRARY}"
-)
-
-if(WIN32)
-    add_custom_command(
-        TARGET vision_test
-        POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll"
-            "$<TARGET_FILE_DIR:vision_test>/onnxruntime.dll"
-        VERBATIM
-    )
+if(VISION_BUILD_LIBRARY)
+    add_subdirectory(vision)
 endif()
-
-add_executable(depth_test
-    src/depth_test.cpp
-    src/depth_engine.cpp
-)
-
-target_include_directories(depth_test PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${ONNXRUNTIME_ROOT}/include
-)
-
-target_link_libraries(depth_test PRIVATE
-    ${OpenCV_LIBS}
-    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
-)
-
-add_executable(vision_demo
-    src/vision_demo.cpp
-    src/vision_pipeline.cpp
-    src/depth_engine.cpp
-)
-
-target_include_directories(vision_demo PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
-    ${ONNXRUNTIME_ROOT}/include
-)
-
-target_link_libraries(vision_demo PRIVATE
-    ${OpenCV_LIBS}
-    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
-)
-
-add_executable(vision_camera
-    src/vision_camera.cpp
-    src/realtime_vision_pipeline.cpp
-    src/depth_engine.cpp
-)
-
-target_include_directories(vision_camera PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
-    ${ONNXRUNTIME_ROOT}/include
-)
-
-target_link_libraries(vision_camera PRIVATE
-    ${OpenCV_LIBS}
-    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
-)
-
-target_include_directories(vision_camera PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/YOLOs-CPP/include
-    ${ONNXRUNTIME_ROOT}/include
-)
-
-target_link_libraries(vision_camera PRIVATE
-    ${OpenCV_LIBS}
-    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
-)
