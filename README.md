@@ -23,7 +23,17 @@ vision/include/vision/
   yolo_depth_engine.hpp   YoloDepthEngine - wraps yolos::depth::YOLODepthEstimator
   perception_fusion.hpp   fuse() - runs both engines, computes median depth per detection
 vision/source/            .cpp implementations of the above
-vision/test/perception_test.cpp   correctness asserts + fp32/int8/int4 x 1/2/4-thread benchmark
+vision/test/perception_test.cpp   correctness asserts + fp32/int8/int4/static-384/static-480
+                                  x 1/2/4-thread benchmark
+
+scripts/
+  setupvenv.py            creates scripts/venv/ and installs requirements.txt
+  venv.sh / venv.ps1      setupvenv.py + activate (source them, don't execute)
+  export_yolo26_onnx.py   .pt -> ONNX: fp32 dynamic, int8, int4, static 384/480
+  bench_yolo26_onnx.py    Python/onnxruntime latency sweep over every export
+  test_yolo26_onnx.py     quick smoke test: loads 6 dynamic-axis models at 640, times 100 runs
+                          (hardcoded /root/models/vision paths, superseded by bench_ for numbers)
+  dog.png, sample.jpeg    test images
 ```
 
 Both engine wrappers catch YOLOs-CPP's internal exceptions and expose `bool ok()` instead — nothing
@@ -54,10 +64,21 @@ in the public API throws.
 
 ```bash
 ./build.sh release static configure
-./build.sh release static build
-./test.sh                          # runs perception_test: correctness + fp32/int8/int4 bench
+./build.sh release static build           # builds target "all", including perception_test
+./test.sh                                 # correctness + full variant/thread bench
 ./test.sh /custom/models/dir custom.png   # override models dir / test image
 ```
+
+Two caveats on the CLI:
+
+- **Use `./test.sh`, not `./build.sh <type> <link> test`.** The `test` action still exists and runs
+  the binary with only a models directory, leaving the image to the binary's own `argv[2]` default
+  (`dog.jpg`, relative to the build directory) — which does not exist, so the run dies on
+  "could not load test image". `test.sh` passes both arguments and locates the most recently built
+  binary under `build/`.
+- `library_type` selects `BUILD_SHARED_LIBS` for the dependency tree, but `vision/CMakeLists.txt`
+  declares the library `add_library(... STATIC)` unconditionally, so `Perception::vision` itself is
+  static either way.
 
 ## Model export
 
@@ -70,34 +91,103 @@ and two static-shape variants:
 - **static 384 / 480** — `YOLO.export(dynamic=False, imgsz=...)`, fp32 only, so YOLOs-CPP's letterbox
   reads a real declared shape instead of falling back to 640 (see the 2026-08-06 section below)
 
+### Python environment
+
+`scripts/venv.sh` (Linux) / `scripts/venv.ps1` (Windows) both just call `setupvenv.py`, which
+creates `scripts/venv/`, upgrades pip, and installs `scripts/requirements.txt` (`onnx`, `onnx-ir`,
+`onnxslim`, `onnxruntime`, `ultralytics`). There is no separate `pip install` step — the setup
+script has already done it by the time it prints "Setup Complete".
+
 ```bash
 cd scripts
-./venv.sh                    # or venv.ps1 on Windows
-pip install -r requirements.txt
-python export_yolo26_onnx.py
+source ./venv.sh             # MUST be sourced - see below
 ```
 
-Ten files per run: `{yolo26n-seg,yolo26n-depth}` × `{.onnx, .int8.onnx, .int4.onnx, -384.onnx,
--480.onnx}`, plus a `-prep.onnx` quantization intermediate each. Host path, kept out of git —
-regenerate rather than commit.
+`source` matters: `venv.sh` activates the venv in *its own* shell, so running it as `./venv.sh`
+sets up `scripts/venv/` correctly and then throws the activation away when the subshell exits.
+Sourcing it leaves your shell activated. Alternatives that also work: `python3 setupvenv.py &&
+source venv/bin/activate`, or just calling `./venv/bin/python <script>` directly without
+activating at all. On Windows `venv.ps1` is dot-sourced the same way (`. .\venv.ps1`).
 
-Ordering matters and is load-bearing: ultralytics always writes to `<stem>.onnx` beside the `.pt`
-regardless of `imgsz`, so the static exports must run *before* the dynamic one or they overwrite it
-and rename it away, leaving no fp32 model at all. The script asserts `<stem>.onnx` exists at the end
-of each model's pass to keep that from regressing silently.
+`cv2` is not in `requirements.txt` — the benchmark and test scripts import it, and it arrives
+transitively as an `ultralytics` dependency.
+
+### Running the export
+
+```bash
+cd scripts
+python export_yolo26_onnx.py     # reads ./yolo26n-{seg,depth}.pt, writes into ./
+```
+
+`OUT_DIR` is `Path(".")`, so **the models land in whatever directory you run this from**, next to
+the `.pt` checkpoints it reads — not in a models directory. Move them where the consumers expect
+afterwards. Six files per model, twelve for the pair:
+
+| file | what |
+|---|---|
+| `<stem>.onnx` | fp32, dynamic `batch`/`height`/`width` axes |
+| `<stem>.int8.onnx` | `quantize_dynamic` QInt8 |
+| `<stem>.int4.onnx` | `MatMulNBitsQuantizer` 4-bit |
+| `<stem>-384.onnx`, `<stem>-480.onnx` | fp32, static `[1,3,N,N]` input |
+| `<stem>-prep.onnx` | `quant_pre_process` intermediate, input to both quantizers — not deployable |
+
+Ordering inside the script is load-bearing: ultralytics always writes to `<stem>.onnx` beside the
+`.pt` regardless of `imgsz`, so the static exports must run *before* the dynamic one or they
+overwrite it and rename it away, leaving no fp32 model at all. The script asserts `<stem>.onnx`
+exists at the end of each model's pass to keep that from regressing silently.
+
+### Where the models live
+
+Every consumer — `bench_yolo26_onnx.py`, `test_yolo26_onnx.py`, `test.sh`, and `perception_test`'s
+own `argv[1]` fallback — defaults to `/root/models/vision`. As of 2026-08-09 the actual artifacts
+(both `.pt` checkpoints and all exported `.onnx`) sit in `/root/groundstation/models`, and
+`/root/models/vision` is empty. Until they are moved back or the defaults are repointed, pass the
+directory explicitly:
+
+```bash
+python bench_yolo26_onnx.py --models-dir /root/groundstation/models --image sample.jpeg
+./test.sh /root/groundstation/models scripts/dog.png
+```
+
+Model files are deliberately kept out of git — regenerate or copy them, don't commit them.
 
 ## Benchmarks
 
-Two harnesses, same sweep (`fp32`/`int8`/`int4` x `1`/`2`/`4` threads), so the cheap one can steer
-before paying for a full C++ build:
-
-- `scripts/bench_yolo26_onnx.py` — Python/onnxruntime, covers all five variants per model; static
-  exports are fed at their own declared shape, dynamic ones at the `RESOLUTION` constant (edit +
-  re-run to compare input sizes). Takes optional `--models-dir` / `--image`.
-- `vision/test/perception_test.cpp` — same sweep against the actual C++ inference path (this is the
-  number that gates the plan, not the Python one)
-
+Two harnesses over the same variant matrix — `fp32`/`int8`/`int4`/`static-384`/`static-480` x
+`1`/`2`/`4` threads, both models — so the cheap one can steer before paying for a full C++ build.
 Targets: seg ≤ 33ms (30Hz), depth ≤ 25ms (40Hz).
+
+**Python** — `scripts/bench_yolo26_onnx.py`, raw `onnxruntime` `session.run()`:
+
+```bash
+cd scripts
+python bench_yolo26_onnx.py                                   # /root/models/vision + sample.jpeg
+python bench_yolo26_onnx.py --models-dir $PWD --image dog.png # anywhere else
+```
+
+Each model is fed at its own declared input shape; the dynamic-axis exports have no declared size,
+so those run at the `RESOLUTION` constant (edit + re-run to compare input sizes). 20 iterations
+after 3 warmup. `-prep.onnx` is skipped — it is a quantizer input, not a deployable model.
+
+**C++** — `vision/test/perception_test.cpp`, the actual inference path. This is the number that
+gates the plan, not the Python one:
+
+```bash
+./build.sh release static configure
+./build.sh release static build
+./test.sh                                        # /root/models/vision + scripts/dog.png
+./test.sh /custom/models/dir custom.png
+```
+
+Correctness asserts first (detections in-bounds, depth map finite and `CV_32FC1`, fused snapshot
+valid), then the sweep: 100 iterations after 20 warmup. Missing model files are skipped with a
+printed path rather than failing the run, so a partial models directory still produces a table.
+
+The two are **not** directly comparable, for three reasons: the Python harness times inference
+only, while the C++ one includes letterbox blob-fill, NMS, and mask crop/resize on every call; the
+iteration counts differ (20/3 vs 100/20); and the C++ harness has no resolution knob for the
+dynamic-axis models, which YOLOs-CPP letterboxes to a hardcoded 640 (see the 2026-08-06 section).
+Expect C++ end-to-end to land around 2x the Python number for the same model.
 
 **Gap, not yet fixed:** `perception_test` only asserts correctness and times latency -- it never
 saves a run's actual output (segmentation mask overlay, depth map) anywhere. Latency numbers say
@@ -236,10 +326,12 @@ YOLOs-CPP reads the real declared shape when it isn't `-1`.
   below. Precise multiple of overhead is still approximate, can't expect much from 100 runs & 20 warmups.
 - **Running the test/benchmark:** `./test.sh [models_dir] [image_path]` (repo root) -- finds the
   most recently built `perception_test` under `build/`, defaults to `/root/models/vision` and
-  `scripts/dog.png`. Replaces the old `build.sh ... test` action and a since-removed CMake
-  `run_perception_test` target, neither of which located the binary or its onnxruntime shared libs
-  correctly (see the 2026-08-07 section below for the actual root cause -- it wasn't just missing
-  args, `CMAKE_BUILD_WITH_INSTALL_RPATH` silently made the old per-target `BUILD_RPATH` a no-op).
+  `scripts/dog.png`. Added because the CMake `run_perception_test` target (since removed) and the
+  `build.sh ... test` action did not locate the binary or its onnxruntime shared libs correctly
+  (see the 2026-08-07 section below for the actual root cause -- it wasn't just missing args,
+  `CMAKE_BUILD_WITH_INSTALL_RPATH` silently made the old per-target `BUILD_RPATH` a no-op). The
+  `build.sh ... test` action still exists but is still broken for the image argument -- see the
+  Build section.
 
 ### Results — 2026-08-07, C++, static-384, 4 threads (rerun / variance check)
 
@@ -316,8 +408,8 @@ resize. The 2026-08-06 finding that C++ end-to-end runs ~2x raw inference still 
 seg's 16ms here as roughly 30-35ms of real pipeline — near the bar, not twice under it. A C++ rerun
 on this hardware is the number that actually gates the plan and has not been taken yet.
 
-Model artifacts now live in `/root/groundstation/models`; the scripts still default `MODELS_DIR` to
-`/root/models/vision`, so pass `--models-dir` to reproduce the table above.
+Reproduce with `--models-dir` pointed at wherever the artifacts currently are (see "Where the
+models live" above).
 
 ## Provenance
 

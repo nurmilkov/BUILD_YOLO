@@ -1,12 +1,13 @@
 // vision/test/perception_test.cpp
 /*
     Correctness + latency/thread benchmark for the vision/ perception library.
-    Run: ./build.sh <build_type> <link_type> test   (or: cmake --build <dir> --target
-    run_perception_test). Both invoke the run_perception_test CMake target
-    (vision/CMakeLists.txt), which passes VISION_TEST_MODELS_DIR and scripts/dog.png as
-    explicit absolute argv[1]/argv[2] -- the binary's own argc<=1/argc<=2 defaults below
-    ("/root/models/vision", "dog.jpg" relative to CWD) only apply if you invoke the binary
-    directly instead of through that target.
+    Run: ./test.sh [models_dir] [image_path]   (repo root) -- it locates the most recently
+    built perception_test under build/ and always passes both arguments, defaulting to
+    /root/models/vision and scripts/dog.png.
+    Do NOT use ./build.sh <build_type> <link_type> test: it passes argv[1] only, so the
+    image falls back to the argc<=2 default below ("dog.jpg", relative to the build dir),
+    which does not exist and aborts the run. The old run_perception_test CMake target it
+    was written against no longer exists.
 */
 #include "vision/coco_labels.hpp"
 #include "vision/perception_fusion.hpp"
