@@ -48,7 +48,7 @@ in the public API throws.
 - **ONNX Runtime 1.20.1** (CPU execution provider), fetched as a prebuilt tarball, exposed as the
   `ONNXRuntime::onnxruntime` imported target.
 - **OpenCV** (`opencv_core`, `opencv_imgproc`, `opencv_imgcodecs`).
-- **util2** (`UTIL2::util2`) for fixed-width types (`f32`/`i32`/`u32`/`u64`) and `FixedStringType`.
+- **util2** (`UTIL2::util2`) for fixed-width types (`f32`/`i32`/`u32`/`u64`).
 
 ## Build
 
@@ -410,6 +410,64 @@ on this hardware is the number that actually gates the plan and has not been tak
 
 Reproduce with `--models-dir` pointed at wherever the artifacts currently are (see "Where the
 models live" above).
+
+## Roadmap
+
+### OpenCV-optional build (`VISION_USE_OPENCV`)
+
+Some consumers already carry OpenCV and want `cv::Mat` in and out; others want the perception
+library without dragging OpenCV into their tree at all. Make that a CMake option — `ON` by default
+so nothing changes for current consumers, `OFF` producing a build that neither includes nor links
+OpenCV.
+
+What is already in our favour: **the output boundary is clean.** `PerceptionSnapshot` and
+`TargetDetection` (`perception_types.hpp`) are plain `util2` scalars and a fixed `char[32]` label,
+with no OpenCV in sight. A caller that only consumes `fuse()`'s result already touches no `cv::`
+type.
+
+What leaks OpenCV today, all of it in the engine layer:
+
+| header | leak |
+|---|---|
+| `yolo_seg_engine.hpp` | `SegDetection{cv::Rect box; cv::Mat mask;}`, `segment(const cv::Mat&)` |
+| `yolo_depth_engine.hpp` | `cv::Mat estimate(const cv::Mat&)` |
+| `perception_fusion.hpp` | `fuse(..., const cv::Mat& frame, ...)` |
+
+**The hard part is not our headers.** Vendored YOLOs-CPP is OpenCV-based throughout — its
+`segmentation.hpp` includes `<opencv2/opencv.hpp>` and uses `cv::` ~44 times for letterbox, NMS,
+mask crop/resize and drawing — so gating our own API does not remove the link dependency. The `OFF`
+path needs one of:
+
+1. **Keep YOLOs-CPP, replace its internals.** Hand-rolled letterbox, NMS and mask resize over raw
+   buffers, patched in the same way `cmake/FetchYOLOsCPP.cmake` already patches `numThreads`. Grows
+   the patch surface against an upstream we don't control.
+2. **Drop YOLOs-CPP on the `OFF` path** and drive ONNX Runtime directly. More work up front, but we
+   already patch the vendored code and already know the pre/post-processing we need — and the
+   2026-08-06 finding that post-processing costs about as much as inference makes owning that code
+   worth something on its own.
+
+(2) is the more likely target. Either way the `OFF` API needs a non-OpenCV frame type — roughly
+`vision::ImageView{ const u8* data; u32 width, height, stride; PixelFormat fmt; }` in, caller-owned
+`u8` mask spans out — with the `ON` path kept as thin adapters over the same core so the two do not
+fork into separate implementations.
+
+Also note `perception_test.cpp` uses `cv::imread`; an `OFF` build needs a minimal loader (stb_image
+or similar) or must exclude the test.
+
+### Other open items
+
+- **depth backbone decision** — 1.7x over its 40Hz target at best measured config; see "Where this
+  leaves depth vs seg".
+- **int8 is a dead end on this hardware** — slower than fp32 everywhere in Python, fails to load
+  outright in C++. Either re-quantize static/QDQ or drop the variant from the exporter.
+- **int4 can be dropped** — the quantizer never fires on these Conv-dominated graphs (2026-08-09).
+- **`perception_test` saves no output** — latency only, no mask/depth image dumped for eyeballing;
+  see "Gap, not yet fixed" above.
+- **`perception_test`'s `argv[2]` default is `dog.jpg`**, but the repo ships `dog.png`.
+- **`opencv-python` is missing from `scripts/requirements.txt`** — the scripts import `cv2` and get
+  it only transitively via `ultralytics`.
+- **Default models directory is stale** — everything defaults to `/root/models/vision`, which is
+  currently empty; see "Where the models live".
 
 ## Provenance
 
